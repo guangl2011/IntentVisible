@@ -1,7 +1,7 @@
 import { ErrorPanel, LoadingPanel } from "../../../(dashboard)/components/panels";
 import type { Dictionary } from "../../../../lib/plugin/i18n/dictionary";
 import type { LoadResult } from "../../../../lib/plugin/load";
-import type { MarketingMapGraphPayload } from "../../../../lib/plugin/types";
+import type { MarketingMapGraphPayload, SiteIntentRunPayload } from "../../../../lib/plugin/types";
 import { BlindSpotFooter, SimulatedLabel } from "./red-lines";
 import { MarketingMapBoard } from "./marketing-map-board";
 
@@ -10,14 +10,20 @@ import { MarketingMapBoard } from "./marketing-map-board";
  * page so the empty/generated renders are unit-testable with
  * react-dom/server: loading, load error, empty (a single Generate
  * action), and generated (provenance card + Regenerate + board). The
- * page owns the data path and passes state down.
+ * page owns the data path and passes state down. The intent↔page match
+ * run (site-intent surface) rides alongside the map: a run action and
+ * per-intent matched pages on the board — matched or explicitly
+ * unmatched, never a forced match.
  */
 
 export interface MarketingMapViewProps {
-  loaded: LoadResult<{ map: MarketingMapGraphPayload | null }> | null;
+  loaded: LoadResult<{ map: MarketingMapGraphPayload | null; siteIntent: SiteIntentRunPayload | null }> | null;
   generating: boolean;
   generateError: string | null;
   onGenerate: () => void;
+  matching: boolean;
+  matchError: string | null;
+  onRunMatch: () => void;
   t: Dictionary;
 }
 
@@ -26,9 +32,14 @@ export function MarketingMapView({
   generating,
   generateError,
   onGenerate,
+  matching,
+  matchError,
+  onRunMatch,
   t,
 }: MarketingMapViewProps) {
   const map = loaded?.ok ? loaded.data.map : null;
+  const siteIntent = loaded?.ok ? loaded.data.siteIntent : null;
+  const st = t.siteIntent;
   return (
     <>
       <h1>{t.marketingMap.title}</h1>
@@ -70,7 +81,24 @@ export function MarketingMapView({
               {generating ? t.marketingMap.generating : t.marketingMap.regenerate}
             </button>
           </div>
-          <MarketingMapBoard graph={map} t={t.marketingMap} />
+          {/* The intent↔page match run — a surface over the same map and
+              the product inventory, versioned on its own. Idempotent:
+              re-running with unchanged inputs returns the same run. */}
+          <div className="card" data-testid="site-intent-controls">
+            <p className="muted">{st.emptyHint}</p>
+            {siteIntent !== null ? (
+              <p className="muted">
+                {st.versionLabel(siteIntent.version)} · {st.modeLabel}:{" "}
+                <span className="mono">{siteIntent.matching_mode}</span> · {st.provenanceLabel}:{" "}
+                <span className="mono">{siteIntent.provenance}</span>
+              </p>
+            ) : null}
+            {matchError !== null ? <ErrorPanel message={matchError} /> : null}
+            <button type="button" data-testid="site-intent-run" disabled={matching} onClick={onRunMatch}>
+              {matching ? st.running : siteIntent === null ? st.run : st.rerun}
+            </button>
+          </div>
+          <MarketingMapBoard graph={map} siteIntent={siteIntent} t={t.marketingMap} st={st} />
         </>
       )}
 

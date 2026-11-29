@@ -256,6 +256,31 @@ const en = {
       `Map v${mapVersion}, derived from Brand Knowledge v${kbVersion} — provenance: generated_from_kb. Map structure is Phase I derived, never measured values and never conversion forecasts.`,
   },
 
+  siteIntent: {
+    run: "Match intents to pages",
+    running: "Matching…",
+    rerun: "Re-run matching",
+    versionLabel: (version: number) => `Match run v${version}`,
+    provenanceLabel: "Provenance",
+    provenance: "generated",
+    modeLabel: "Mode",
+    emptyHint:
+      "Match the Marketing Map's search intents with the product landing pages from the site inventory. Each match carries its evidence rationale; intents with no matching page are reported as an optimization gap, never forced.",
+    matchedPages: "Matched landing pages",
+    matchedBadge: "matched",
+    unmatchedBadge: "no matching page",
+    unmatchedTitle: "Intents with no matching page",
+    unmatchedSummary: (n: number) =>
+      `${n} search intent(s) have no matching landing page — a real optimization gap. This is an honest result, never a forced match.`,
+    scoreLabel: "score",
+    rationaleTitle: "Why this page",
+    productAlignment: "Product alignment",
+    personaFit: "Persona fit",
+    scenarioFit: "Scenario fit",
+    matchedIntents: "Matched intents",
+    errorConflict: "Matching needs both a Marketing Map and a product inventory — generate the map and run site research first.",
+  },
+
   buyerIntents: {
     title: "Buyer Intents",
     intro:
@@ -1059,6 +1084,31 @@ export const zh: Dictionary = {
     kbMissingHint: "品牌知识库尚未就绪——请先在意图库中运行站点研究或上传知识库，然后再生成地图。",
     provenanceNote: (mapVersion: number, kbVersion: number) =>
       `地图 v${mapVersion}，推导自品牌知识库 v${kbVersion}——来源标记：generated_from_kb。地图结构为第一阶段推导值，绝非实测数据，也绝不构成转化预测。`,
+  },
+
+  siteIntent: {
+    run: "将意图匹配到页面",
+    running: "正在匹配…",
+    rerun: "重新运行匹配",
+    versionLabel: (version: number) => `第 ${version} 次匹配`,
+    provenanceLabel: "来源",
+    provenance: "generated",
+    modeLabel: "模式",
+    emptyHint:
+      "将营销地图的搜索意图与站点盘点中的商品落地页关联。每次匹配都附带证据依据；没有匹配页面的意图会作为优化缺口如实报告，绝不强行匹配。",
+    matchedPages: "匹配到的落地页",
+    matchedBadge: "已匹配",
+    unmatchedBadge: "暂无匹配页面",
+    unmatchedTitle: "尚无匹配页面的意图",
+    unmatchedSummary: (n: number) =>
+      `${n} 个搜索意图没有匹配的落地页——这是真实的优化缺口，是如实的结果，绝不强行匹配。`,
+    scoreLabel: "得分",
+    rationaleTitle: "匹配依据",
+    productAlignment: "产品契合",
+    personaFit: "画像契合",
+    scenarioFit: "场景契合",
+    matchedIntents: "匹配到的意图",
+    errorConflict: "匹配需要营销地图与商品清单同时就绪——请先生成地图并运行站点研究。",
   },
 
   buyerIntents: {

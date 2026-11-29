@@ -6,6 +6,8 @@ import type {
   MarketingMapGraphPayload,
   MatchPayload,
   OverviewPayload,
+  ProductInventoryPayload,
+  SiteIntentRunPayload,
   VisibilityProvenance,
 } from "../src/lib/plugin/types";
 
@@ -459,6 +461,120 @@ export const MARKETING_MAP: MarketingMapGraphPayload = {
       expected_answer_format: "Short runtime table with assumptions stated",
       data_mode: "llm_simulated",
       provenance: "generated_from_kb",
+    },
+    {
+      intent_id: "intent_whole_home_backup",
+      scenario_id: "scenario_fridge",
+      name: "Which power station can back up my whole home during an outage?",
+      core_need: "Whole-home backup coverage during multi-day grid outages",
+      intent_type: "informational — capability question",
+      purchase_intent: "high",
+      implicit_comparison: "Fixed home batteries vs portable stations",
+      expected_answer_format: "Coverage answer with transfer-switch requirements",
+      data_mode: "llm_simulated",
+      provenance: "generated_from_kb",
+    },
+  ],
+};
+
+/**
+ * Intent↔page match run — mirrors the shape
+ * GET /v1/plugin/site-intent serves: one matched intent (with ranked
+ * pages and evidence rationale) and one explicitly unmatched intent
+ * (an optimization gap, never forced).
+ */
+export const SITE_INTENT_RUN: SiteIntentRunPayload = {
+  run_id: "run_si_01",
+  shop_id: "shop_solix_demo",
+  version: 1,
+  map_id: "map_01",
+  map_version: 2,
+  inventory_run_id: "run_inv_01",
+  inventory_version: 1,
+  matching_mode: "deterministic",
+  provenance: "generated",
+  created_at: "2026-11-29T14:00:00.000Z",
+  intents: [
+    {
+      intent_id: "intent_fridge_runtime",
+      scenario_id: "scenario_fridge",
+      persona_id: "persona_rv",
+      status: "matched",
+      matches: [
+        {
+          url: "https://solix.example.com/products/solix-c1000",
+          title: "Anker SOLIX C1000 Portable Power Station",
+          rank: 1,
+          score: 0.72,
+          rationale: {
+            product_alignment:
+              "960Wh LFP capacity with a 12V/XT-60 output drives the fridge-runtime math the intent asks for",
+            persona_fit: "RV boondockers comparing verified capacity across reviews",
+            scenario_fit: "Overnight 12V fridge compression cycles on a multi-day trip",
+          },
+          evidence: [
+            { kind: "url_pattern", detail: "/products/ path" },
+            { kind: "json_ld", detail: "Product schema with offers" },
+          ],
+        },
+        {
+          url: "https://solix.example.com/products/solix-c800-plus",
+          title: "Anker SOLIX C800 Plus Portable Power Station",
+          rank: 2,
+          score: 0.51,
+          rationale: {
+            product_alignment: "768Wh capacity with 12V output covers shorter fridge runtimes",
+            persona_fit: "Budget-adjacent capacity seekers",
+            scenario_fit: "Shorter overnight trips with lower loads",
+          },
+          evidence: [{ kind: "url_pattern", detail: "/products/ path" }],
+        },
+      ],
+    },
+    {
+      intent_id: "intent_whole_home_backup",
+      scenario_id: "scenario_fridge",
+      persona_id: "persona_rv",
+      status: "unmatched",
+      matches: [],
+    },
+  ],
+};
+
+/**
+ * Product landing-page inventory — mirrors the shape
+ * GET /v1/plugin/products/inventory serves: one product landing page and
+ * one collection page, each with classification evidence and provenance.
+ */
+export const PRODUCT_INVENTORY: ProductInventoryPayload = {
+  run_id: "run_inv_01",
+  version: 1,
+  shop_id: "shop_solix_demo",
+  site_url: "https://solix.example.com",
+  page_count: 2,
+  platform: "shopify",
+  provenance: "site_crawl",
+  robots: { rootAllowed: true, sitemaps: ["https://solix.example.com/sitemap.xml"] },
+  created_at: "2026-11-29T13:00:00.000Z",
+  pages: [
+    {
+      url: "https://solix.example.com/products/solix-c1000",
+      title: "Anker SOLIX C1000 Portable Power Station",
+      platform: "shopify",
+      classification: "product_landing_page",
+      provenance: "crawl_measured",
+      evidence: [
+        { kind: "url_pattern", detail: "/products/ path", provenance: "crawl_measured" },
+        { kind: "json_ld", detail: "Product schema with offers", provenance: "crawl_measured" },
+      ],
+    },
+    {
+      url: "https://solix.example.com/collections/portable-power-stations",
+      title: "Portable Power Stations",
+      platform: "shopify",
+      classification: "collection_or_other",
+      provenance: "crawl_measured",
+      evidence: [{ kind: "url_pattern", detail: "/collections/ path", provenance: "crawl_measured" }],
     },
   ],
 };

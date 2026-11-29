@@ -4,6 +4,8 @@ import type {
   MarketingMapIntentNode,
   MarketingMapPersonaNode,
   MarketingMapScenarioNode,
+  SiteIntentRecordPayload,
+  SiteIntentRunPayload,
 } from "../../../../lib/plugin/types";
 
 /**
@@ -87,7 +89,18 @@ function ScenarioCard({ scenario, t }: { scenario: MarketingMapScenarioNode; t: 
   );
 }
 
-function IntentCard({ intent, t }: { intent: MarketingMapIntentNode; t: MarketingMapCopy }) {
+function IntentCard({
+  intent,
+  record,
+  t,
+  st,
+}: {
+  intent: MarketingMapIntentNode;
+  /** This intent's match record from the run — undefined when no run exists or the run predates the intent. */
+  record?: SiteIntentRecordPayload;
+  t: MarketingMapCopy;
+  st: Dictionary["siteIntent"];
+}) {
   return (
     <Card kind="intent" title={intent.name} subtitle={t.columns.intent}>
       <FieldRow label={t.intentFields.coreNeed} value={intent.core_need} />
@@ -102,6 +115,46 @@ function IntentCard({ intent, t }: { intent: MarketingMapIntentNode; t: Marketin
       ) : null}
       {intent.expected_answer_format !== undefined ? (
         <FieldRow label={t.intentFields.expectedAnswerFormat} value={intent.expected_answer_format} />
+      ) : null}
+      {record ? (
+        <div className="mm-intent-matches" data-testid={`intent-matches-${record.intent_id}`}>
+          {record.status === "matched" && record.matches.length > 0 ? (
+            <div className="mm-matches">
+              <div className="mm-matches-head">{st.matchedPages}</div>
+              {record.matches.map((match) => (
+                <div key={match.url} className="mm-match">
+                  <a className="mm-match-page" href={match.url}>
+                    #{match.rank} {match.title ?? match.url}
+                  </a>
+                  <span className="mm-match-score">
+                    {st.scoreLabel} {match.score.toFixed(2)}
+                  </span>
+                  <div className="mm-match-rationale">
+                    <div className="mm-match-rationale-title">{st.rationaleTitle}</div>
+                    <div>
+                      <strong>{st.productAlignment}</strong> {match.rationale.product_alignment}
+                    </div>
+                    <div>
+                      <strong>{st.personaFit}</strong> {match.rationale.persona_fit}
+                    </div>
+                    <div>
+                      <strong>{st.scenarioFit}</strong> {match.rationale.scenario_fit}
+                    </div>
+                    {match.evidence.map((item) => (
+                      <div key={`${item.kind}:${item.detail}`} className="mm-match-evidence">
+                        {item.kind}: {item.detail}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="mm-unmatched" data-testid={`intent-unmatched-${record.intent_id}`}>
+              <span className="mm-unmatched-badge">{st.unmatchedBadge}</span>
+            </div>
+          )}
+        </div>
       ) : null}
     </Card>
   );
@@ -133,7 +186,19 @@ export function groupPersonaStacks(graph: MarketingMapGraphPayload): PersonaStac
   }));
 }
 
-export function MarketingMapBoard({ graph, t }: { graph: MarketingMapGraphPayload; t: MarketingMapCopy }) {
+export function MarketingMapBoard({
+  graph,
+  siteIntent,
+  t,
+  st,
+}: {
+  graph: MarketingMapGraphPayload;
+  /** The shop's intent↔page match run, null when none — cards then render without a matches block. */
+  siteIntent: SiteIntentRunPayload | null;
+  t: MarketingMapCopy;
+  st: Dictionary["siteIntent"];
+}) {
+  const recordsById = new Map(siteIntent?.intents.map((record) => [record.intent_id, record]));
   const stacks = groupPersonaStacks(graph);
   return (
     <div className="mm-board" data-testid="marketing-map-board" data-map-version={graph.map_version}>
@@ -155,7 +220,9 @@ export function MarketingMapBoard({ graph, t }: { graph: MarketingMapGraphPayloa
         <h3 className="mm-column-head">{t.columns.intent}</h3>
         {stacks.flatMap((stack) =>
           stack.scenarios.flatMap((entry) =>
-            entry.intents.map((intent) => <IntentCard key={intent.intent_id} intent={intent} t={t} />),
+            entry.intents.map((intent) => (
+              <IntentCard key={intent.intent_id} intent={intent} record={recordsById.get(intent.intent_id)} t={t} st={st} />
+            )),
           ),
         )}
       </div>
