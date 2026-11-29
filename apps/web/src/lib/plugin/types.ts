@@ -312,3 +312,27 @@ export interface MarketingMapResponse {
   data_mode: RunDataMode;
   map: MarketingMapGraphPayload;
 }
+
+/** One classified landing page in a persisted product-inventory run. */
+export interface ProductInventoryPagePayload {
+  url: string;
+  title: string | null;
+  platform: string;
+  classification: "product_landing_page" | "likely_product" | "collection_or_other" | "uncertain";
+  provenance: "crawl_measured" | "heuristic";
+  evidence: Array<{ kind: string; detail: string; provenance: "crawl_measured" | "heuristic" }>;
+}
+
+/** The GET/POST /v1/plugin/products/inventory response body. */
+export interface ProductInventoryPayload {
+  run_id: string;
+  shop_id: string;
+  version: number;
+  site_url: string;
+  page_count: number;
+  provenance: "site_crawl";
+  platform: string;
+  robots: { rootAllowed: boolean; sitemaps: string[] };
+  created_at: string;
+  pages: ProductInventoryPagePayload[];
+}

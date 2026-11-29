@@ -357,6 +357,39 @@ export const visibilityRuns = sqliteTable(
 );
 
 /**
+ * Product & SKU inventory runs (site-research v2): one row per discovery
+ * run — a robots-aware, sitemap + internal-link enumeration of the shop's
+ * public product landing pages. The current inventory for a shop is its
+ * highest version; the payload is the validated per-page inventory JSON
+ * (URL, title, detected platform, classification, per-page evidence).
+ * Provenance is per page (`crawl_measured` vs `heuristic`), recorded in
+ * the payload; the run-level provenance column is always `site_crawl` —
+ * the method every page came from.
+ */
+export const productInventoryRuns = sqliteTable(
+  "product_inventory_runs",
+  {
+    /** `pinv_<uuid>` — stable id downstream readers cite. */
+    id: text("id").primaryKey(),
+    shopId: text("shop_id").notNull(),
+    /** Monotonic per shop — each run advances the shop's history. */
+    version: integer("version").notNull(),
+    /** The public site the crawl ran against — evidence anchor. */
+    siteUrl: text("site_url").notNull(),
+    pageCount: integer("page_count").notNull(),
+    /** The provenance label the run-level response echoes. */
+    provenance: text("provenance").notNull(),
+    /** Validated inventory result JSON (per-page records). */
+    payload: text("payload").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("product_inventory_runs_shop_version_uq").on(table.shopId, table.version),
+    index("product_inventory_runs_shop_idx").on(table.shopId),
+  ],
+);
+
+/**
  * Intent Match affiliate visits (scope ④): external traffic the match
  * engine brought, linked to orders through the shared tracking-code
  * system (§2.5 Affiliate Visit → Commission).

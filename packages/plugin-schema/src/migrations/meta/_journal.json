@@ -36,6 +36,13 @@
       "when": 1795975954538,
       "tag": "0004_site_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795975900000,
+      "tag": "0005_product_inventory_runs",
+      "breakpoints": true
     }
   ]
 }
