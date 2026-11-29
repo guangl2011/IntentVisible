@@ -119,21 +119,25 @@ test("overview: five §2.2 blocks in order", async ({ page }) => {
 });
 
 test("§2.7 red lines: source labels and blind-spot footers on every plugin page", async ({ page }) => {
-  // The loop visits all 18 plugin routes; the dev server compiles each on
+  // The loop visits all 21 plugin routes; the dev server compiles each on
   // first hit, so the default 30s budget is not enough.
   test.setTimeout(180_000);
   await login(page);
   for (const route of [
     "/plugin",
+    "/plugin/library",
     "/plugin/site-research",
     "/plugin/marketing-map",
     "/plugin/intents",
     "/plugin/products",
     "/plugin/attribution",
     "/plugin/audit",
+    "/plugin/audit/readiness",
+    "/plugin/audit/billing",
     "/plugin/ad-optimization",
     "/plugin/ai-insights",
     "/plugin/match",
+    "/plugin/match/replays",
     "/plugin/channels",
     "/plugin/affiliate-visit",
     "/plugin/commission",
@@ -173,7 +177,7 @@ test("§2.9: site research renders the terminal-style step pipeline", async ({ p
 
 test("§2.9: landing page audit list has score ring + status badge + uplift", async ({ page }) => {
   await login(page);
-  await page.goto("/plugin/audit");
+  await page.goto("/plugin/audit/readiness");
   const list = page.getByTestId("audit-readiness-list");
   await expect(list).toBeVisible();
   await expect(list.locator(".score-ring").first()).toBeVisible();
@@ -245,7 +249,7 @@ test("attribution: §2.3 subviews, estimated badges, demand-gap buckets, withhel
 
 test("intent → page: matching replay table from the fixture", async ({ page }) => {
   await login(page);
-  await page.goto("/plugin/match");
+  await page.goto("/plugin/match/replays");
   const table = page.getByTestId("match-replay-table");
   await expect(table).toBeVisible();
   await expect(table).toContainText("which power station runs a 12V fridge longest");
@@ -417,4 +421,61 @@ test("i18n: switch to 中文, Overview and two module pages render Chinese-only,
   await expect(page.locator("h1")).toHaveText("Overview");
   await page.goto("/plugin/library");
   await expect(page.locator("h1")).toHaveText("Intent Library");
+});
+
+test("hubs: audit and match render the library-style card grid", async ({ page }) => {
+  await login(page);
+
+  await page.goto("/plugin/audit");
+  const auditCards = page.locator(".iv-module-grid .iv-link-card");
+  await expect(auditCards).toHaveCount(2);
+  await expect(auditCards.nth(0)).toContainText("Intent Readiness");
+  await expect(auditCards.nth(1)).toContainText("Performance Billing");
+  await expect(page.locator(".iv-card-cta").first()).toContainText("Open");
+
+  await page.goto("/plugin/match");
+  const matchCards = page.locator(".iv-module-grid .iv-link-card");
+  await expect(matchCards).toHaveCount(3);
+  await expect(matchCards.nth(0)).toContainText("Intent → Page");
+  await expect(matchCards.nth(1)).toContainText("Intent Affiliate Visit");
+  await expect(matchCards.nth(2)).toContainText("Channels");
+});
+
+test("back links: every final page returns to its parent hub", async ({ page }) => {
+  await login(page);
+  const flow: Array<[string, string]> = [
+    ["/plugin/audit/readiness", "/plugin/audit"],
+    ["/plugin/audit/billing", "/plugin/audit"],
+    ["/plugin/match/replays", "/plugin/match"],
+    ["/plugin/affiliate-visit", "/plugin/match"],
+    ["/plugin/channels", "/plugin/match"],
+    ["/plugin/site-research", "/plugin/library"],
+    ["/plugin/marketing-map", "/plugin/library"],
+    ["/plugin/intents", "/plugin/library"],
+    ["/plugin/products", "/plugin/library"],
+    ["/plugin/attribution", "/plugin/library"],
+    ["/plugin/intents/intent_how_long_fridge", "/plugin/intents"],
+  ];
+  for (const [sub, hub] of flow) {
+    await page.goto(sub);
+    const back = page.getByTestId("back-link");
+    await expect(back).toBeVisible();
+    await expect(back).toContainText("←");
+    await back.click();
+    await expect(page).toHaveURL(new RegExp(`${hub}$`));
+  }
+});
+
+test("hub click-through: a card opens its final page", async ({ page }) => {
+  await login(page);
+
+  await page.goto("/plugin/audit");
+  await page.locator(".iv-module-grid .iv-link-card").first().click();
+  await expect(page).toHaveURL(new RegExp("/plugin/audit/readiness$"));
+  await expect(page.getByTestId("audit-readiness-list")).toBeVisible();
+
+  await page.goto("/plugin/match");
+  await page.locator(".iv-module-grid .iv-link-card").first().click();
+  await expect(page).toHaveURL(new RegExp("/plugin/match/replays$"));
+  await expect(page.getByTestId("match-replay-table")).toBeVisible();
 });

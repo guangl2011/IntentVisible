@@ -1,43 +1,53 @@
 "use client";
 
-import { useCallback } from "react";
+import Link from "next/link";
 
-import { DataModeHeader } from "../../../(dashboard)/pipeline/components/data-mode-header";
-import { ErrorPanel, LoadingPanel } from "../../../(dashboard)/components/panels";
-import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
-import { loadPlugin } from "../../../../lib/plugin/load";
-import { AuditPanels } from "../components/audit-panels";
 import { BlindSpotFooter } from "../components/red-lines";
-import { usePluginPage } from "../use-plugin-page";
+import { IconAudit, IconCard } from "../components/icons";
 
 /**
- * Intent Audit — readiness and performance billing (design v1.4 §2.4):
- * a heuristic readiness per intent, recommendations that reference
- * specific intent units, and the Track A / Track B billing state.
+ * Intent Audit hub (design v1.5 §2.4): the card grid into the module's
+ * sub-pages — Landing Page Audit readiness (with the P0/P1/P2 fixes) and
+ * the performance-billing Track A / Track B state. Cards carry an icon,
+ * a one-line description, and the link — the sub-pages own their data.
  */
-
-function loadAudit(shopId: string) {
-  return loadPlugin(() => getPluginClient().audit(shopId));
-}
 
 export default function IntentAuditPage() {
   const t = useT();
-  const loader = useCallback((shopId: string) => loadAudit(shopId), []);
-  const { binding, result } = usePluginPage(loader);
+  const cards: { href: string; icon: React.ReactNode; title: string; desc: string }[] = [
+    {
+      href: "/plugin/audit/readiness",
+      icon: <IconAudit />,
+      title: t.audit.hub.cards.readiness.title,
+      desc: t.audit.hub.cards.readiness.desc,
+    },
+    {
+      href: "/plugin/audit/billing",
+      icon: <IconCard />,
+      title: t.audit.hub.cards.billing.title,
+      desc: t.audit.hub.cards.billing.desc,
+    },
+  ];
 
   return (
     <>
       <h1>{t.audit.title}</h1>
       <p className="muted">{t.audit.intro}</p>
-      {result?.ok ? <DataModeHeader dataMode={result.data.dataMode} /> : null}
-      {binding === null || result === null ? (
-        <LoadingPanel label={t.simLabels.loadingAudit} />
-      ) : !result.ok ? (
-        <ErrorPanel message={result.error.message} />
-      ) : (
-        <AuditPanels payload={result.data.payload} />
-      )}
+      <div className="iv-module-grid">
+        {cards.map((card) => (
+          <Link key={card.href} href={card.href} className="iv-card iv-module-card iv-link-card">
+            <div className="intent-head">
+              <span className="iv-module-icon iv-module-audit" aria-hidden="true">
+                {card.icon}
+              </span>
+              <h3>{card.title}</h3>
+            </div>
+            <p className="iv-module-desc">{card.desc}</p>
+            <span className="iv-card-cta">{t.library.openCta} →</span>
+          </Link>
+        ))}
+      </div>
       <BlindSpotFooter items={t.blindSpots.audit} />
     </>
   );

@@ -9,11 +9,12 @@ import { getPluginClient } from "../../../../../lib/plugin/endpoint";
 import { useT } from "../../../../../lib/plugin/i18n/locale";
 import { loadPlugin } from "../../../../../lib/plugin/load";
 import { IntentUnitCard } from "../../components/buyer-intents-panels";
+import { BackLink } from "../../components/back-link";
 import { usePluginPage } from "../../use-plugin-page";
 
 /**
  * Buyer Intent detail — the full anatomy of one intent unit (design
- * v1.4 §2.3 Buyer Intents): identity fields, evidence chain, prompts,
+ * v1.5 §2.3 Buyer Intents): identity fields, evidence chain, prompts,
  * and the complete visibility provenance block.
  */
 
@@ -30,6 +31,7 @@ export default function BuyerIntentDetailPage() {
 
   return (
     <>
+      <BackLink href="/plugin/intents" label={t.backTo.intents} />
       <h1>{t.intentDetail.title}</h1>
       {result?.ok ? <DataModeHeader dataMode={result.data.dataMode} /> : null}
       {binding === null || result === null || intentId === "" ? (

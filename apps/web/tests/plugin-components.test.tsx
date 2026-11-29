@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { AuditPanels } from "../src/app/(plugin)/plugin/components/audit-panels";
+import {
+  PerformanceBillingPanel,
+  ReadinessList,
+  RecommendationsPanel,
+} from "../src/app/(plugin)/plugin/components/audit-panels";
 import { EstimatedBadge, HeuristicBadge, SeverityBadge, VisibilityProvenanceBadge, bucketLabel, usd } from "../src/app/(plugin)/plugin/components/badges";
 import { AttributionPanels, DemandGapTable, FunnelTable } from "../src/app/(plugin)/plugin/components/attribution-panels";
 import { IntentGroupTable, groupByPersonaStage } from "../src/app/(plugin)/plugin/components/buyer-intents-panels";
@@ -352,14 +356,16 @@ describe("Attribution — estimated labels and withheld fabrications", () => {
 
 describe("Intent Audit — heuristic readiness and the 5–20% rate band", () => {
   it("labels readiness as a heuristic and cites intent ids in recommendations", () => {
-    const html = renderToStaticMarkup(<AuditPanels payload={AUDIT} />);
+    const html =
+      renderToStaticMarkup(<ReadinessList payload={AUDIT} />) +
+      renderToStaticMarkup(<RecommendationsPanel payload={AUDIT} />);
     expect(html).toContain("not a guarantee of performance");
     expect(html).toContain("intent_solar_sizing");
     expect(html).toContain("Pending review");
   });
 
   it("shows Track A within the locked 5–20% band and Track B as a Phase II stub", () => {
-    const html = renderToStaticMarkup(<AuditPanels payload={AUDIT} />);
+    const html = renderToStaticMarkup(<PerformanceBillingPanel payload={AUDIT} />);
     expect(html).toContain("5%–20% (tiered)");
     expect(html).toContain("order attribution commission");
     expect(html).toContain("Phase II stub");

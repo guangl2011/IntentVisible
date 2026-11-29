@@ -163,6 +163,13 @@ const en = {
     },
   },
 
+  backTo: {
+    library: "Back to Intent Library",
+    audit: "Back to Intent Audit",
+    match: "Back to Intent Match",
+    intents: "Back to Buyer Intents",
+  },
+
   library: {
     title: "Intent Library",
     intro:
@@ -304,6 +311,18 @@ const en = {
     title: "Landing Page Audit",
     intro:
       "Where your intent system stands and what to fix next — every recommendation names the intent unit it concerns, and readiness is a heuristic, never a performance guarantee.",
+    hub: {
+      cards: {
+        readiness: {
+          title: "Intent Readiness",
+          desc: "The Landing Page Audit list — score ring, status, and uplift per intent — plus the P0/P1/P2 fixes that name intent units.",
+        },
+        billing: {
+          title: "Performance Billing",
+          desc: "Free install, pay only for performance: Track A order-attribution commission in the locked 5–20% band, Track B the Phase II stub.",
+        },
+      },
+    },
     readiness: {
       title: "Landing Page Audit",
       headers: { intent: "Intent", score: "Score", status: "Status", uplift: "Readability uplift", action: "Action" },
@@ -341,6 +360,22 @@ const en = {
     title: "Intent → Page",
     intro:
       "How a buyer's AI-engine question becomes a product page: scenario and signals through the hard filter to a match score, with the product card backed by the intent library's evidence chain.",
+    hub: {
+      cards: {
+        replays: {
+          title: "Intent → Page",
+          desc: "Matching request replays: scenario and signals through the hard filter to the match score, with the evidence-backed product card preview.",
+        },
+        affiliateVisit: {
+          title: "Intent Affiliate Visit",
+          desc: "External affiliate traffic Intent Match brings in — by channel, partner, and intent, joined to orders through the tracking code.",
+        },
+        channels: {
+          title: "Channels",
+          desc: "Which Intent Match channels may send traffic to your intent pages: Play and Ads channels, the partner whitelist, and market/category scope.",
+        },
+      },
+    },
     headers: { scenario: "Scenario (buyer's AI question)", signals: "Signals", filter: "Hard filter", score: "match_score", card: "Product card preview" },
     excludedBeforeScoring: "excluded before scoring",
     empty: {
@@ -884,6 +919,13 @@ export const zh: Dictionary = {
     },
   },
 
+  backTo: {
+    library: "返回意图库",
+    audit: "返回意图审计",
+    match: "返回意图匹配",
+    intents: "返回买家意图",
+  },
+
   library: {
     title: "意图库",
     intro:
@@ -1018,6 +1060,18 @@ export const zh: Dictionary = {
   audit: {
     title: "落地页审计",
     intro: "意图系统的现状与下一步要修什么——每条建议都指名意图条目；就绪分是启发式，绝非效果保证。",
+    hub: {
+      cards: {
+        readiness: {
+          title: "意图就绪",
+          desc: "落地页审计列表——每个意图的就绪分、状态与提升倍数——以及指名意图条目的 P0/P1/P2 修复建议。",
+        },
+        billing: {
+          title: "效果计费",
+          desc: "免费安装，只为效果付费：Track A 订单归因佣金锁定在 5–20% 区间；Track B 为第二阶段占位。",
+        },
+      },
+    },
     readiness: {
       title: "落地页审计",
       headers: { intent: "意图", score: "分数", status: "状态", uplift: "可读性提升", action: "操作" },
@@ -1052,6 +1106,22 @@ export const zh: Dictionary = {
   match: {
     title: "意图 → 页面",
     intro: "买家的 AI 提问如何变成商品页：场景与信号经硬过滤到匹配分，商品卡卖点来自意图库的证据链。",
+    hub: {
+      cards: {
+        replays: {
+          title: "意图 → 页面",
+          desc: "匹配请求回放：场景与信号经硬过滤到匹配分，商品卡预览的卖点来自意图库的证据链。",
+        },
+        affiliateVisit: {
+          title: "联盟访问",
+          desc: "意图匹配带来的外部联盟流量——按渠道、伙伴与意图拆分，通过追踪号与订单关联。",
+        },
+        channels: {
+          title: "渠道",
+          desc: "哪些意图匹配渠道可以向你的意图页导流：Play 与 Ads 渠道、伙伴白名单、市场/类目范围。",
+        },
+      },
+    },
     headers: { scenario: "场景（买家的 AI 提问）", signals: "信号", filter: "硬过滤", score: "match_score", card: "商品卡预览" },
     excludedBeforeScoring: "评分前已被排除",
     empty: {

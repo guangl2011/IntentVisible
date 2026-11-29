@@ -7,11 +7,13 @@ import { EmptyWithWhy, SimulatedLabel } from "./red-lines";
 import { ScoreRing } from "./visual-patterns";
 
 /**
- * Intent Audit panels (design v1.4 §2.4, §2.9 pattern 2): the Landing
+ * Intent Audit panels (design v1.5 §2.4, §2.9 pattern 2): the Landing
  * Page Audit list — score ring + status badge + uplift column per
  * intent — recommendations that name intent units, and the
  * performance-billing block (Track A live, Track B the Phase II stub).
- * Uplift is a simulated demo value until re-audit deltas are measured.
+ * Rendered on the Intent Readiness and Performance Billing sub-pages of
+ * the /plugin/audit hub. Uplift is a simulated demo value until re-audit
+ * deltas are measured.
  * All copy renders through the dictionary (design v1.5 §0.6 rule 2).
  */
 
@@ -161,15 +163,5 @@ export function PerformanceBillingPanel({ payload }: { payload: AuditPayload }) 
       </table>
       <p className="muted">{t.audit.billing.detailNote}</p>
     </div>
-  );
-}
-
-export function AuditPanels({ payload }: { payload: AuditPayload }) {
-  return (
-    <>
-      <ReadinessList payload={payload} />
-      <RecommendationsPanel payload={payload} />
-      <PerformanceBillingPanel payload={payload} />
-    </>
   );
 }
