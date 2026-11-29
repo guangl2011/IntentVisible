@@ -164,7 +164,8 @@ export interface OrganicSerpResponse {
 export interface TregRequestInit {
   method: "POST" | "GET";
   headers: Record<string, string>;
-  body: string;
+  /** GET requests carry no body — undici rejects body-on-GET outright. */
+  body?: string;
 }
 
 export type TregFetchLike = (url: string, init: TregRequestInit) => Promise<Response>;
@@ -483,7 +484,6 @@ export class TregAiSearchClient implements TregAiSearchClientLike {
         response = await this.fetchImpl(aiOverviewUrl(request), {
           method: "GET",
           headers: { "X-Treg-Token": this.token },
-          body: "",
         });
       } catch (cause) {
         throw new TregUnavailableError(`treg.to unreachable at ${url}: ${String(cause)}`);

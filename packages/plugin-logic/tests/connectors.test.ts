@@ -4,6 +4,7 @@ import { ConnectorStubError, PrivateDataRoutingError, TregInvalidResponseError, 
 import { DeterministicNangoStub } from "../src/connectors/nango.js";
 import {
   DeterministicTregtoStub,
+  TregAiSearchClient,
   TregNativeSerpClient,
   assertNotMerchantPrivate,
   parseVolumeResponse,
@@ -284,6 +285,7 @@ describe("TregNativeSerpClient (competitor identification, treg-native tool)", (
 
   it("keeps the public-intel boundary: only keywords reach the relay body", async () => {
     const { calls, client: c } = client(() => new Response(JSON.stringify({ items: [] }), { status: 200 }));
+
     // A caller smuggling merchant tenancy into the call object cannot get
     // it onto the wire: fetchSerp forwards ONLY the keyword list, so the
     // shop_id marker is dropped before any fetch happens.
@@ -304,3 +306,57 @@ describe("TregNativeSerpClient (competitor identification, treg-native tool)", (
     expect(() => new TregNativeSerpClient("treg_test_token", "", parseSerpResponse)).toThrow(ConnectorStubError);
   });
 });
+
+describe("TregAiSearchClient (site-visibility AI answer engines)", () => {
+  type CapturedInit = { method?: string; headers?: Record<string, string>; body?: string };
+
+  function client(
+    respond: () => Response | Promise<Response>,
+  ): { client: TregAiSearchClient; calls: Array<{ url: string; init: CapturedInit }> } {
+    const calls: Array<{ url: string; init: CapturedInit }> = [];
+    return {
+      calls,
+      client: new TregAiSearchClient("treg_test_token", async (url, init) => {
+        calls.push({ url, init: init as CapturedInit });
+        return await respond();
+      }),
+    };
+  }
+
+  it("google_ai_overviews rides a GET with NO body — undici rejects body-on-GET (regression)", async () => {
+    const { calls, client: c } = client(() => new Response(JSON.stringify({ answer: "overview text" }), { status: 200 }));
+    await c.ask("google_ai_overviews", { prompt: "best expandable home battery backup", language: "en", country: "US" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.init.method).toBe("GET");
+    // The prompt rides the query string.
+    expect(calls[0]?.url).toContain("treg.to/call/litescrape.google.serp.ai_overview?");
+    expect(calls[0]?.url).toContain("q=");
+    expect(calls[0]?.url).toContain("hl=en");
+    expect(calls[0]?.url).toContain("gl=us");
+    // X-Treg-Token bills the prepaid balance; Bearer 402s (verified live 2026-11-29).
+    expect(calls[0]?.init.headers["X-Treg-Token"]).toBe("treg_test_token");
+    // THE regression: a `body` field on a GET makes fetch throw
+    // "Request with GET/HEAD method cannot have body" — every GAO attempt
+    // failed this way on run vrn_866cb12a (2026-11-29).
+    expect("body" in calls[0]!.init).toBe(false);
+  });
+
+  it("chatgpt_search posts a JSON body with the X-Treg-Token header", async () => {
+    const { calls, client: c } = client(() => new Response(JSON.stringify({ answer: "answered" }), { status: 200 }));
+    await c.ask("chatgpt_search", { prompt: "best portable power station" });
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(calls[0]?.url).toBe("https://treg.to/call/treg.ai-search.chatgpt.scrape");
+    expect(calls[0]?.init.headers["x-treg-token"]).toBe("treg_test_token");
+    expect(calls[0]?.init.headers.authorization).toBeUndefined();
+    expect(JSON.parse(calls[0]?.init.body ?? "{}")).toEqual({
+      q: "best portable power station",
+      country: "US",
+      language: "en",
+    });
+  });
+
+  it("refuses construction without a token (pay-per-call surface)", () => {
+    expect(() => new TregAiSearchClient("")).toThrow(ConnectorStubError);
+  });
+});
+
