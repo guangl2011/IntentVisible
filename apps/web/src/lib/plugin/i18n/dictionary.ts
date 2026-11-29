@@ -222,8 +222,8 @@ const en = {
   marketingMap: {
     title: "Marketing Map",
     intro:
-      "Your market structure on one board: who buys (persona), in which scenario, with which search intent, and how each landing page is performing for it. Generated from your Brand Knowledge base — structure is derived, optimization numbers are Phase I simulated.",
-    columns: { persona: "User Persona", scenario: "Use Scenario", intent: "Search Intent", unit: "Optimization Unit" },
+      "Your market structure on one board: who buys (persona), in which scenario, with which search intent. Generated from your Brand Knowledge base — structure is derived and labeled simulated, never measured.",
+    columns: { persona: "User Persona", scenario: "Use Scenario", intent: "Search Intent" },
     personaFields: {
       coreRole: "Core Role",
       anxiety: "Anxiety",
@@ -244,20 +244,16 @@ const en = {
       implicitComparison: "Implicit Comparison",
       expectedAnswerFormat: "Expected Answer Format",
     },
-    unitFields: { landingPage: "Landing Page", visibility: "Visibility", prompts: "Prompt", articles: "Articles" },
-    statusUrgent: "Needs urgent optimization",
-    statusNeedsWork: "Needs optimization",
-    statusPerforming: "Performing well",
     generate: "Generate map",
     regenerate: "Regenerate",
     generating: "Generating…",
     emptyTitle: "No marketing map yet.",
     emptyHint:
-      "Generate a map from your Brand Knowledge base — personas, use scenarios, search intents, and optimization units, derived and labeled as simulated.",
+      "Generate a map from your Brand Knowledge base — personas, use scenarios, and search intents, derived and labeled as simulated.",
     kbMissingHint:
       "No Brand Knowledge base is ready yet — run Site Research or upload one in the Intent Library first, then generate the map.",
     provenanceNote: (mapVersion: number, kbVersion: number) =>
-      `Map v${mapVersion}, derived from Brand Knowledge v${kbVersion} — provenance: generated_from_kb. Optimization-unit Visibility %, Prompt and Articles counts are Phase I simulated, never measured values and never conversion forecasts.`,
+      `Map v${mapVersion}, derived from Brand Knowledge v${kbVersion} — provenance: generated_from_kb. Map structure is Phase I derived, never measured values and never conversion forecasts.`,
   },
 
   buyerIntents: {
@@ -788,7 +784,7 @@ const en = {
       "Research reads public pages and install-scoped data only; it never reads customer data.",
     ],
     marketingMap: [
-      "The map is derived from your Brand Knowledge base; optimization-unit Visibility %, Prompt and Articles counts are Phase I simulated, never measured.",
+      "The map is derived from your Brand Knowledge base; persona, scenario, and intent fields the KB cannot support are Phase I simulated, never measured.",
       "A new map version never auto-publishes — regenerated intents enter review before anything goes live.",
     ],
     products: [
@@ -1033,8 +1029,8 @@ export const zh: Dictionary = {
   marketingMap: {
     title: "营销地图",
     intro:
-      "一块看板上的市场结构：谁在买（用户画像）、在什么场景、带着什么搜索意图，以及每个落地页的优化表现。由品牌知识库生成——结构为推导结果，优化数字为第一阶段模拟值。",
-    columns: { persona: "用户画像", scenario: "使用场景", intent: "搜索意图", unit: "优化单元" },
+      "一块看板上的市场结构：谁在买（用户画像）、在什么场景、带着什么搜索意图。由品牌知识库生成——结构为推导结果并标注为模拟，绝非实测。",
+    columns: { persona: "用户画像", scenario: "使用场景", intent: "搜索意图" },
     personaFields: {
       coreRole: "核心角色",
       anxiety: "核心焦虑",
@@ -1055,18 +1051,14 @@ export const zh: Dictionary = {
       implicitComparison: "隐性比较",
       expectedAnswerFormat: "期望答案形式",
     },
-    unitFields: { landingPage: "落地页", visibility: "可见率", prompts: "Prompt", articles: "文章" },
-    statusUrgent: "需紧急优化",
-    statusNeedsWork: "需优化",
-    statusPerforming: "表现良好",
     generate: "生成地图",
     regenerate: "重新生成",
     generating: "正在生成…",
     emptyTitle: "还没有营销地图。",
-    emptyHint: "从品牌知识库生成地图——用户画像、使用场景、搜索意图与优化单元，均为推导结果并标注为模拟。",
+    emptyHint: "从品牌知识库生成地图——用户画像、使用场景与搜索意图，均为推导结果并标注为模拟。",
     kbMissingHint: "品牌知识库尚未就绪——请先在意图库中运行站点研究或上传知识库，然后再生成地图。",
     provenanceNote: (mapVersion: number, kbVersion: number) =>
-      `地图 v${mapVersion}，推导自品牌知识库 v${kbVersion}——来源标记：generated_from_kb。优化单元的可见率、Prompt 与文章数为第一阶段模拟值，绝非实测数据，也绝不构成转化预测。`,
+      `地图 v${mapVersion}，推导自品牌知识库 v${kbVersion}——来源标记：generated_from_kb。地图结构为第一阶段推导值，绝非实测数据，也绝不构成转化预测。`,
   },
 
   buyerIntents: {
@@ -1581,7 +1573,7 @@ export const zh: Dictionary = {
       "研究只读取公开页面与安装范围内数据；绝不读取客户数据。",
     ],
     marketingMap: [
-      "地图由品牌知识库推导；优化单元的可见率、Prompt 与文章数为第一阶段模拟值，绝非实测。",
+      "地图由品牌知识库推导；知识库无法支撑的画像、场景与意图字段为第一阶段模拟值，绝非实测。",
       "新地图版本绝不自动发布——重新生成的意图先进入审核，之后才会上线。",
     ],
     products: [

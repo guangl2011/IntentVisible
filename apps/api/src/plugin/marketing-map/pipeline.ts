@@ -48,7 +48,6 @@ export function mapContentKey(graph: MarketingMapGraph): string {
     personas: graph.personas,
     scenarios: graph.scenarios,
     intents: graph.intents,
-    optimization_units: graph.optimization_units,
   };
   return JSON.stringify(content);
 }

@@ -402,13 +402,11 @@ export const COMMISSION: CommissionLedgerPayload = {
 
 /**
  * Marketing Map graph — mirrors the shape apps/api serves from
- * marketing_map storage: one full persona chain (scenario → intent →
- * unit) plus a bare persona, and all three optimization-unit statuses.
- * The unit numbers are the Phase I simulated values, always rendered
- * under a simulated label in the UI.
+ * marketing_map storage: one full persona chain (scenario → intent)
+ * plus a bare persona.
  */
 export const MARKETING_MAP: MarketingMapGraphPayload = {
-  schema_version: "marketing-map.v1",
+  schema_version: "marketing-map.v2",
   shop_id: "shop_solix_demo",
   kb_id: "kb_01",
   kb_version: 3,
@@ -459,19 +457,6 @@ export const MARKETING_MAP: MarketingMapGraphPayload = {
       purchase_intent: "medium",
       implicit_comparison: "EcoFlow / Jackery capacity per dollar",
       expected_answer_format: "Short runtime table with assumptions stated",
-      data_mode: "llm_simulated",
-      provenance: "generated_from_kb",
-    },
-  ],
-  optimization_units: [
-    {
-      unit_id: "unit_fridge_guide",
-      intent_id: "intent_fridge_runtime",
-      landing_page_url: "/blogs/camp/power-station-fridge-runtime",
-      visibility_pct: 12,
-      prompt_count: 4,
-      articles_count: 1,
-      status: "needs_urgent_optimization",
       data_mode: "llm_simulated",
       provenance: "generated_from_kb",
     },

@@ -13,13 +13,12 @@ import { MarketingMapView } from "../components/marketing-map-view";
 import { usePluginPage } from "../use-plugin-page";
 
 /**
- * Marketing Map (Deliverable 2): the four-column board — User Persona →
- * Use Scenario → Search Intent → Optimization Unit — generated from the
- * shop's Brand Knowledge base (POST /v1/plugin/marketing-map/generate,
- * read back through GET /v1/plugin/marketing-map). This page owns the
- * data path; the states render in MarketingMapView. Optimization-unit
- * numbers are Phase I simulated and labeled as such, never presented as
- * measurements.
+ * Marketing Map (Deliverable 2): the three-column board — User Persona →
+ * Use Scenario → Search Intent — generated from the shop's Brand Knowledge
+ * base (POST /v1/plugin/marketing-map/generate, read back through
+ * GET /v1/plugin/marketing-map). This page owns the data path; the states
+ * render in MarketingMapView. Derived node fields are Phase I simulated
+ * and labeled as such, never presented as measurements.
  */
 
 interface MapData {

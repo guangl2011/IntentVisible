@@ -5,20 +5,18 @@
  * Phase I contract: the KB is already the model's evidence-cited output
  * (site research or merchant upload); the map step structures it —
  * personas from Audiences, scenarios from Products & Offerings, one
- * search intent per scenario, and an optimization unit per intent bound
- * to the landing page the KB cites for it. No second LLM pass: the same
- * KB therefore always yields the same graph (regenerate is idempotent),
- * and every node carries data_mode llm_simulated + provenance
- * generated_from_kb. Fields the KB cannot support are Phase I simulated
- * placeholders — the UI labels them as simulated, never as measurements.
+ * search intent per scenario. No second LLM pass: the same KB therefore
+ * always yields the same graph (regenerate is idempotent), and every
+ * node carries data_mode llm_simulated + provenance generated_from_kb.
+ * Fields the KB cannot support are Phase I simulated placeholders — the
+ * UI labels them as simulated, never as measurements.
  */
 
 import type { BrandKnowledgeContent } from "../brand-knowledge/types.js";
 import {
+  MARKETING_MAP_SCHEMA_VERSION,
   MarketingMapGraphSchema,
-  deriveOptimizationStatus,
   type MarketingMapGraph,
-  type OptimizationUnitNode,
   type PersonaNode,
   type ScenarioNode,
   type SearchIntentNode,
@@ -27,7 +25,7 @@ import {
 const PERSONA_CAP = 5;
 const SCENARIO_CAP = 6;
 
-/** FNV-1a 32-bit — stable across runs so simulated numbers never drift. */
+/** FNV-1a 32-bit — stable across runs so simulated ids never drift. */
 export function stableHash(text: string): number {
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index += 1) {
@@ -35,19 +33,6 @@ export function stableHash(text: string): number {
     hash = Math.imul(hash, 0x01000193);
   }
   return hash >>> 0;
-}
-
-/** Deterministic 0–99 visibility share for an intent (simulated, banded). */
-function simulatedVisibilityPct(intentName: string): number {
-  return stableHash(`visibility:${intentName}`) % 100;
-}
-
-/** Deterministic simulated prompt/article counts for an intent. */
-function simulatedCounts(intentName: string): { prompt_count: number; articles_count: number } {
-  return {
-    prompt_count: stableHash(`prompts:${intentName}`) % 5,
-    articles_count: stableHash(`articles:${intentName}`) % 3,
-  };
 }
 
 /** Strips the KB's "(evidence: url)" citation markers from bullet text. */
@@ -190,9 +175,8 @@ export type MarketingMapDerivation =
 /**
  * The deterministic derivation: KB in → same graph out. Columns:
  * personas from Audiences, scenarios from Products & Offerings (bound
- * persona i % n), one intent per scenario, one optimization unit per
- * intent on the KB-cited landing page (site root when none). The final
- * gate is MarketingMapGraphSchema.parse — an invalid graph never leaves.
+ * persona i % n), one intent per scenario. The final gate is
+ * MarketingMapGraphSchema.parse — an invalid graph never leaves.
  */
 export function deriveMarketingMapGraph(input: DeriveMapInput): MarketingMapDerivation {
   const markdown = input.kb.markdown.trim();
@@ -227,7 +211,6 @@ export function deriveMarketingMapGraph(input: DeriveMapInput): MarketingMapDeri
 
   // ── Scenarios: one per Products bullet, bound round-robin to personas ──
   const scenarios: ScenarioNode[] = [];
-  const scenarioUrlByScenarioId = new Map<string, string>();
   const products = sections.products.slice(0, SCENARIO_CAP);
   for (const [index, bullet] of products.entries()) {
     const segments = splitSegments(bullet.text);
@@ -244,8 +227,6 @@ export function deriveMarketingMapGraph(input: DeriveMapInput): MarketingMapDeri
         : { trigger_situation: sections.keyConstraints[index]!.text.slice(0, 500) }),
       ...nodeMode,
     });
-    const landing = bullet.urls[0] ?? sections.positioning.flatMap((p) => p.urls)[0] ?? siteRoot;
-    scenarioUrlByScenarioId.set(scenarioId, landing);
   }
 
   // ── Search intents: one per scenario, simulated classification ──
@@ -265,24 +246,8 @@ export function deriveMarketingMapGraph(input: DeriveMapInput): MarketingMapDeri
     ...nodeMode,
   }));
 
-  // ── Optimization units: one per intent; status derived, numbers simulated ──
-  const optimizationUnits: OptimizationUnitNode[] = intents.map((intent) => {
-    const scenario = scenarios.find((s) => s.scenario_id === intent.scenario_id)!;
-    const visibilityPct = simulatedVisibilityPct(intent.intent_id);
-    const counts = simulatedCounts(intent.intent_id);
-    return {
-      unit_id: `unit_${slug(intent.intent_id, 60)}`,
-      intent_id: intent.intent_id,
-      landing_page_url: scenarioUrlByScenarioId.get(scenario.scenario_id) ?? siteRoot,
-      visibility_pct: visibilityPct,
-      ...counts,
-      status: deriveOptimizationStatus(visibilityPct),
-      ...nodeMode,
-    };
-  });
-
   const graph = MarketingMapGraphSchema.parse({
-    schema_version: "1.0.0",
+    schema_version: MARKETING_MAP_SCHEMA_VERSION,
     shop_id: input.shopId,
     kb_id: input.kb.kb_id,
     kb_version: input.kb.version,
@@ -293,7 +258,6 @@ export function deriveMarketingMapGraph(input: DeriveMapInput): MarketingMapDeri
     personas,
     scenarios,
     intents,
-    optimization_units: optimizationUnits,
   });
   return { ok: true, graph };
 }
