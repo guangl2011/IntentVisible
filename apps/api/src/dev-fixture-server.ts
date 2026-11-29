@@ -14,14 +14,22 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { FetchChatAdapter } from "@intentvisible/intent-engine";
-import { LocalFileSnapshotStore, SystemClock } from "@intentvisible/url-extractor";
+import { FetchChatAdapter, resolveProviderConfig } from "@intentvisible/intent-engine";
+import { LocalFileSnapshotStore, SystemClock, UrlExtractor } from "@intentvisible/url-extractor";
 
 import { AnalyzePipeline } from "./pipeline.js";
 import { MemoryJobStore, MemoryLibraryStore } from "./store.js";
 import { buildApp } from "./app.js";
 import { registerShopifyRoutes } from "./shopify/routes.js";
 import { DrizzlePluginReadStore, openSeededPluginDb } from "./plugin/store.js";
+import {
+  BrandKnowledgePipeline,
+} from "./plugin/brand-knowledge/pipeline.js";
+import {
+  DrizzleBrandKnowledgeStore,
+  MemoryBrandKnowledgeJobStore,
+} from "./plugin/brand-knowledge/store.js";
+import { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-store.js";
 import { DEMO_SHOP_ID, SEED_AS_OF } from "@intentvisible/plugin-schema/seed";
 import {
   TEST_ACCESS_TOKEN,
@@ -148,15 +156,60 @@ async function main(): Promise<void> {
     }),
   });
 
+  const pluginDb = await openSeededPluginDb();
+  const clock = new SystemClock();
+
+  // Brand Knowledge: real provider adapter when the runtime secret is
+  // present; otherwise generation fails typed (llm_unavailable) while the
+  // upload/reset/GET paths stay fully usable on fixture data.
+  const kbProvider = process.env.LLM_MODEL
+    ? resolveProviderConfig(process.env, process.env.LLM_MODEL)
+    : null;
+  const brandKnowledgePipeline = new BrandKnowledgePipeline({
+    kbStore: new DrizzleBrandKnowledgeStore(pluginDb),
+    jobStore: new MemoryBrandKnowledgeJobStore(),
+    fileStore: new KnowledgeFileStore(
+      new LocalFileSnapshotStore(mkdtempSync(join(tmpdir(), "iv-knowledge-files-"))),
+      clock,
+    ),
+    extractor: new UrlExtractor(
+      {},
+      {
+        clock,
+        fetchImpl: fetch,
+        snapshotStore: new LocalFileSnapshotStore(
+          mkdtempSync(join(tmpdir(), "iv-kb-snapshots-")),
+        ),
+      },
+    ),
+    llmAdapter: kbProvider?.ok
+      ? new FetchChatAdapter({
+          baseUrl: kbProvider.config.baseUrl,
+          apiKey: kbProvider.config.apiKey,
+          model: kbProvider.config.model,
+        })
+      : new FetchChatAdapter({
+          baseUrl: "http://127.0.0.1:9/not-a-provider",
+          apiKey: "fixture-not-used",
+          model: "fixture-not-used",
+        }),
+    queue: deps.queue,
+    clock,
+  });
+
   const app = buildApp({
     pipeline,
     jobStore,
     libraryStore,
     shopifyStore: deps.store,
     plugin: {
-      store: new DrizzlePluginReadStore(await openSeededPluginDb()),
+      store: new DrizzlePluginReadStore(pluginDb),
       dataMode: "llm_simulated",
       asOf: SEED_AS_OF,
+    },
+    brandKnowledge: {
+      shops: new DrizzlePluginReadStore(pluginDb),
+      pipeline: brandKnowledgePipeline,
     },
   });
   registerShopifyRoutes(app, deps);

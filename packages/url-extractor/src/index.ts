@@ -27,6 +27,7 @@ export {
   PIPELINE_FAILURE_REASONS,
   type FetchFailure,
   type FetchFailureReason,
+  type FetchLike,
   type FetchOutcome,
   type PageSnapshot,
   type PipelineFailureReason,

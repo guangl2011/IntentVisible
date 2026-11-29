@@ -34,6 +34,10 @@ import {
   type OrchestrationDeps,
 } from "./orchestration/routes.js";
 import { registerPluginRoutes, type PluginDeps } from "./plugin/routes.js";
+import {
+  registerBrandKnowledgeRoutes,
+  type BrandKnowledgeDeps,
+} from "./plugin/brand-knowledge/routes.js";
 
 export interface ApiDeps {
   pipeline: AnalyzePipeline;
@@ -56,6 +60,11 @@ export interface ApiDeps {
    * — read-only, shop-scoped, data_mode-headered.
    */
   plugin?: PluginDeps;
+  /**
+   * When the Brand Knowledge surface is composed, /v1/plugin/brand-knowledge
+   * mounts: site-research KB generation (async), KB upload, GET + reset.
+   */
+  brandKnowledge?: BrandKnowledgeDeps;
 }
 
 const MarketsSchema = z
@@ -176,6 +185,10 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
 
   if (deps.plugin) {
     registerPluginRoutes(app, deps.plugin);
+  }
+
+  if (deps.brandKnowledge) {
+    registerBrandKnowledgeRoutes(app, deps.brandKnowledge);
   }
 
   return app;

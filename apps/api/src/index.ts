@@ -54,3 +54,27 @@ export {
 } from "./orchestration/types.js";
 export { UsageCapExceeded } from "./orchestration/usage.js";
 export { MixedDataModeError } from "@intentvisible/intent-lib-export";
+export {
+  BrandKnowledgePipeline,
+  type BrandKnowledgePipelineDeps,
+  type BrandKnowledgeShop,
+} from "./plugin/brand-knowledge/pipeline.js";
+export {
+  DrizzleBrandKnowledgeStore,
+  MemoryBrandKnowledgeJobStore,
+  isTerminalBrandKnowledgeJob,
+  type BrandKnowledgeEntry,
+  type BrandKnowledgeStore,
+} from "./plugin/brand-knowledge/store.js";
+export { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-store.js";
+export {
+  registerBrandKnowledgeRoutes,
+  type BrandKnowledgeDeps,
+} from "./plugin/brand-knowledge/routes.js";
+export {
+  BRAND_KNOWLEDGE_JOB_STATUSES,
+  KB_UPLOAD_EXTENSIONS,
+  KB_UPLOAD_MAX_BYTES,
+  type BrandKnowledgeContent,
+  type BrandKnowledgeJobRecord,
+} from "./plugin/brand-knowledge/types.js";
