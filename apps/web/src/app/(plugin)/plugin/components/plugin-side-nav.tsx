@@ -9,7 +9,6 @@ import type { ReactNode } from "react";
 import {
   IconAudit,
   IconLibrary,
-  IconMap,
   IconMatch,
   IconPlan,
   IconSettings,
@@ -24,7 +23,9 @@ import {
  * plugin frame with exactly seven items, and a full-width content area
  * to the right. The plugin home (/plugin) stays the post-login landing
  * page, reached through the brand link — deliberately not a menu item,
- * so the menu itself is exactly the seven surfaces.
+ * so the menu itself is exactly the seven surfaces. Marketing Map is a
+ * Library-level surface, not a top-level item: it is entered through its
+ * card on the Intent Library hub, with its own back link to /plugin/library.
  */
 
 export interface SidebarItem {
@@ -33,10 +34,9 @@ export interface SidebarItem {
   icon: ReactNode;
 }
 
-/** The 8-item IA, in menu order. Exported so tests assert it without rendering. */
+/** The 7-item IA, in menu order. Exported so tests assert it without rendering. */
 export const SIDEBAR_ITEMS: SidebarItem[] = [
   { href: "/plugin/library", labelKey: "library", icon: <IconLibrary /> },
-  { href: "/plugin/marketing-map", labelKey: "marketingMap", icon: <IconMap /> },
   { href: "/plugin/audit", labelKey: "audit", icon: <IconAudit /> },
   { href: "/plugin/match", labelKey: "match", icon: <IconMatch /> },
   { href: "/plugin/ai-traffic", labelKey: "intentTraffic", icon: <IconTraffic /> },

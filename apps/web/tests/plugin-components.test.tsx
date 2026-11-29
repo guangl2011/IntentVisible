@@ -68,12 +68,11 @@ import {
  * for simulated data. The embedded-app IA is asserted on SIDEBAR_ITEMS.
  */
 
-describe("SIDEBAR_ITEMS — the 8-item embedded sidebar IA", () => {
-  it("carries exactly the eight menu items in the mandated order", () => {
+describe("SIDEBAR_ITEMS — the 7-item embedded sidebar IA", () => {
+  it("carries exactly the seven menu items in the mandated order — Marketing Map lives under the Intent Library, not the top rail", () => {
     const hrefs = SIDEBAR_ITEMS.map((item) => item.href);
     expect(hrefs).toEqual([
       "/plugin/library",
-      "/plugin/marketing-map",
       "/plugin/audit",
       "/plugin/match",
       "/plugin/ai-traffic",

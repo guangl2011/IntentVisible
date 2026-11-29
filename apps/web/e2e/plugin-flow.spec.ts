@@ -24,17 +24,18 @@ async function login(page: Page): Promise<void> {
 
 /**
  * Embedded IA red line: the plugin renders the fixed left sidebar with
- * exactly eight menu items — Intent Library / Marketing Map / Intent
- * Audit / Intent Match / Intent Traffic / Commission / Plan / Settings —
- * plus the brand link back to the Overview home. The old dashboard
- * navigation (Queue / History / Agents) must never render on a plugin
- * surface.
+ * exactly seven menu items — Intent Library / Intent Audit / Intent
+ * Match / Intent Traffic / Commission / Plan / Settings — plus the
+ * brand link back to the Overview home. Marketing Map is not a menu
+ * item: it is entered through its card on the Intent Library hub. The
+ * old dashboard navigation (Queue / History / Agents) must never render
+ * on a plugin surface.
  */
 async function assertPluginChrome(page: Page): Promise<void> {
   const sidebar = page.getByTestId("plugin-sidebar");
   await expect(sidebar).toBeVisible();
-  await expect(sidebar.locator(".iv-sidebar-items > li")).toHaveCount(8);
-  for (const link of ["Intent Library", "Marketing Map", "Intent Audit", "Intent Match", "Intent Traffic", "Commission", "Plan", "Settings"]) {
+  await expect(sidebar.locator(".iv-sidebar-items > li")).toHaveCount(7);
+  for (const link of ["Intent Library", "Intent Audit", "Intent Match", "Intent Traffic", "Commission", "Plan", "Settings"]) {
     await expect(sidebar.getByRole("link", { name: link, exact: false })).toBeVisible();
   }
   // The Overview home is not a menu item; it is reached via the brand link.
