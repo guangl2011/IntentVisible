@@ -37,6 +37,14 @@ export const COMMISSION_STATUSES = ["pending", "confirmed", "refunded"] as const
 /** Intent Match affiliate channels (design §2.5: Play / Ads). */
 export const AFFILIATE_CHANNELS = ["play", "ads"] as const;
 
+/**
+ * Where the current brand knowledge base came from. Every brand-knowledge
+ * response carries this label: a site-researched KB is regenerated from
+ * evidence; an uploaded KB is authoritative merchant content that site
+ * research must not overwrite without an explicit reset.
+ */
+export const BRAND_KNOWLEDGE_PROVENANCES = ["generated_from_site", "user_uploaded"] as const;
+
 /** Commission rate bounds locked in design v1.3 (§1.7): 5–20%. */
 export const COMMISSION_RATE_MIN = 0.05;
 export const COMMISSION_RATE_MAX = 0.2;
@@ -49,3 +57,4 @@ export type AttributionBasis = (typeof ATTRIBUTION_BASES)[number];
 export type CommissionEntryType = (typeof COMMISSION_ENTRY_TYPES)[number];
 export type CommissionStatus = (typeof COMMISSION_STATUSES)[number];
 export type AffiliateChannel = (typeof AFFILIATE_CHANNELS)[number];
+export type BrandKnowledgeProvenance = (typeof BRAND_KNOWLEDGE_PROVENANCES)[number];

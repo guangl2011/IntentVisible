@@ -193,6 +193,36 @@ export const commissionEntries = sqliteTable(
 );
 
 /**
+ * Brand Knowledge bases (Phase II): one row per KB write — a site-research
+ * generation or a merchant upload. The current KB for a shop is its highest
+ * version; content lives in the evidence storage driver, addressed by
+ * `storage_ref` (the SnapshotStore seam, so object storage swaps in as a
+ * new driver, not a pipeline change).
+ */
+export const brandKnowledge = sqliteTable(
+  "brand_knowledge",
+  {
+    /** `bk_<uuid>` — stable id downstream readers cite. */
+    id: text("id").primaryKey(),
+    shopId: text("shop_id").notNull(),
+    /** Where the KB came from: the researched site URL or the upload filename. */
+    source: text("source").notNull(),
+    /** Monotonic per shop — generation and upload both advance it. */
+    version: integer("version").notNull(),
+    /** BRAND_KNOWLEDGE_PROVENANCES — the label every response echoes. */
+    provenance: text("provenance").notNull(),
+    charCount: integer("char_count").notNull(),
+    /** Content-addressed ref into the evidence storage driver. */
+    storageRef: text("storage_ref").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("brand_knowledge_shop_version_uq").on(table.shopId, table.version),
+    index("brand_knowledge_shop_idx").on(table.shopId),
+  ],
+);
+
+/**
  * Intent Match affiliate visits (scope ④): external traffic the match
  * engine brought, linked to orders through the shared tracking-code
  * system (§2.5 Affiliate Visit → Commission).
