@@ -22,6 +22,13 @@
       "when": 1795972599579,
       "tag": "0002_keyword_enrichment_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795974349172,
+      "tag": "0003_marketing_map",
+      "breakpoints": true
     }
   ]
 }

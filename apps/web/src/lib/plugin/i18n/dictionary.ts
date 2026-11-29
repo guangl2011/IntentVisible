@@ -53,6 +53,7 @@ const en = {
     commission: "Commission",
     plan: "Plan",
     settings: "Settings",
+    marketingMap: "Marketing Map",
     appSuffix: "Shopify plugin",
   },
 
@@ -221,11 +222,42 @@ const en = {
   marketingMap: {
     title: "Marketing Map",
     intro:
-      "The derived market structure behind your intent library — every node carries its evidence sentence or an explicit assumption mark.",
-    headers: { persona: "Persona", scenario: "Scenario", competitor: "Competitor", evidence: "Evidence", status: "Status" },
-    assumptionBadge: "assumption — needs review",
-    evidenceBadge: "evidence-backed",
-    gateNote: "Assumption nodes are never eligible for intent generation until a reviewer confirms them (Gate 1).",
+      "Your market structure on one board: who buys (persona), in which scenario, with which search intent, and how each landing page is performing for it. Generated from your Brand Knowledge base — structure is derived, optimization numbers are Phase I simulated.",
+    columns: { persona: "User Persona", scenario: "Use Scenario", intent: "Search Intent", unit: "Optimization Unit" },
+    personaFields: {
+      coreRole: "Core Role",
+      anxiety: "Anxiety",
+      primaryFocus: "Primary Focus",
+      cognitionLevel: "Cognition Level",
+      priceSensitivity: "Price Sensitivity",
+    },
+    scenarioFields: {
+      keyConstraint: "Key Constraint",
+      decisionWindow: "Decision Window",
+      useEnvironment: "Use Environment",
+      triggerSituation: "Trigger Situation",
+    },
+    intentFields: {
+      coreNeed: "Core Need",
+      intentType: "Intent Type",
+      purchaseIntent: "Purchase Intent",
+      implicitComparison: "Implicit Comparison",
+      expectedAnswerFormat: "Expected Answer Format",
+    },
+    unitFields: { landingPage: "Landing Page", visibility: "Visibility", prompts: "Prompt", articles: "Articles" },
+    statusUrgent: "Needs urgent optimization",
+    statusNeedsWork: "Needs optimization",
+    statusPerforming: "Performing well",
+    generate: "Generate map",
+    regenerate: "Regenerate",
+    generating: "Generating…",
+    emptyTitle: "No marketing map yet.",
+    emptyHint:
+      "Generate a map from your Brand Knowledge base — personas, use scenarios, search intents, and optimization units, derived and labeled as simulated.",
+    kbMissingHint:
+      "No Brand Knowledge base is ready yet — run Site Research or upload one in the Intent Library first, then generate the map.",
+    provenanceNote: (mapVersion: number, kbVersion: number) =>
+      `Map v${mapVersion}, derived from Brand Knowledge v${kbVersion} — provenance: generated_from_kb. Optimization-unit Visibility %, Prompt and Articles counts are Phase I simulated, never measured values and never conversion forecasts.`,
   },
 
   buyerIntents: {
@@ -665,7 +697,6 @@ const en = {
     demoDates: "demo dates",
     demoTotals: "demo totals",
     cadence: "cadence state",
-    mapNodes: "map nodes (fixture)",
     skuMappings: "SKU mappings (fixture)",
     channelState: "channel state",
     matchTrace: "matching trace (fixture)",
@@ -731,8 +762,8 @@ const en = {
       "Research reads public pages and install-scoped data only; it never reads customer data.",
     ],
     marketingMap: [
-      "Map nodes shown are a labeled fixture — the live derivation graph renders in the pipeline map page.",
-      "Assumptions are marked rather than presented as measured demand.",
+      "The map is derived from your Brand Knowledge base; optimization-unit Visibility %, Prompt and Articles counts are Phase I simulated, never measured.",
+      "A new map version never auto-publishes — regenerated intents enter review before anything goes live.",
     ],
     products: [
       "The mapping rows are a labeled fixture — the live catalog sync renders in the dashboard's Shopify pages.",
@@ -813,6 +844,7 @@ export const zh: Dictionary = {
     commission: "佣金",
     plan: "方案",
     settings: "设置",
+    marketingMap: "营销地图",
     appSuffix: "Shopify 插件",
   },
 
@@ -974,11 +1006,41 @@ export const zh: Dictionary = {
 
   marketingMap: {
     title: "营销地图",
-    intro: "意图库背后的市场结构推导——每个节点都带证据句或显式的假设标记。",
-    headers: { persona: "人群画像", scenario: "场景", competitor: "竞品", evidence: "证据", status: "状态" },
-    assumptionBadge: "假设——待审核",
-    evidenceBadge: "证据支持",
-    gateNote: "假设节点在审核人确认之前（Gate 1）绝不参与意图生成。",
+    intro:
+      "一块看板上的市场结构：谁在买（用户画像）、在什么场景、带着什么搜索意图，以及每个落地页的优化表现。由品牌知识库生成——结构为推导结果，优化数字为第一阶段模拟值。",
+    columns: { persona: "用户画像", scenario: "使用场景", intent: "搜索意图", unit: "优化单元" },
+    personaFields: {
+      coreRole: "核心角色",
+      anxiety: "核心焦虑",
+      primaryFocus: "首要关注",
+      cognitionLevel: "认知水平",
+      priceSensitivity: "价格敏感度",
+    },
+    scenarioFields: {
+      keyConstraint: "关键约束",
+      decisionWindow: "决策窗口",
+      useEnvironment: "使用环境",
+      triggerSituation: "触发情境",
+    },
+    intentFields: {
+      coreNeed: "核心需求",
+      intentType: "意图类型",
+      purchaseIntent: "购买意图",
+      implicitComparison: "隐性比较",
+      expectedAnswerFormat: "期望答案形式",
+    },
+    unitFields: { landingPage: "落地页", visibility: "可见率", prompts: "Prompt", articles: "文章" },
+    statusUrgent: "需紧急优化",
+    statusNeedsWork: "需优化",
+    statusPerforming: "表现良好",
+    generate: "生成地图",
+    regenerate: "重新生成",
+    generating: "正在生成…",
+    emptyTitle: "还没有营销地图。",
+    emptyHint: "从品牌知识库生成地图——用户画像、使用场景、搜索意图与优化单元，均为推导结果并标注为模拟。",
+    kbMissingHint: "品牌知识库尚未就绪——请先在意图库中运行站点研究或上传知识库，然后再生成地图。",
+    provenanceNote: (mapVersion: number, kbVersion: number) =>
+      `地图 v${mapVersion}，推导自品牌知识库 v${kbVersion}——来源标记：generated_from_kb。优化单元的可见率、Prompt 与文章数为第一阶段模拟值，绝非实测数据，也绝不构成转化预测。`,
   },
 
   buyerIntents: {
@@ -1402,7 +1464,6 @@ export const zh: Dictionary = {
     demoDates: "演示日期",
     demoTotals: "演示金额",
     cadence: "节奏状态",
-    mapNodes: "地图节点（固定数据）",
     skuMappings: "SKU 映射（固定数据）",
     channelState: "通道状态",
     matchTrace: "匹配回放（固定数据）",
@@ -1468,8 +1529,8 @@ export const zh: Dictionary = {
       "研究只读取公开页面与安装范围内数据；绝不读取客户数据。",
     ],
     marketingMap: [
-      "展示的地图节点是带标记的固定数据——线上推导图谱在 pipeline 地图页渲染。",
-      "假设一律打标记呈现，绝不冒充实测需求。",
+      "地图由品牌知识库推导；优化单元的可见率、Prompt 与文章数为第一阶段模拟值，绝非实测。",
+      "新地图版本绝不自动发布——重新生成的意图先进入审核，之后才会上线。",
     ],
     products: [
       "映射行是带标记的固定数据——线上目录同步在仪表盘 Shopify 页渲染。",

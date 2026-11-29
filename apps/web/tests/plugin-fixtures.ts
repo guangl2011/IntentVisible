@@ -3,6 +3,7 @@ import type {
   AuditPayload,
   BuyerIntentPayload,
   CommissionLedgerPayload,
+  MarketingMapGraphPayload,
   MatchPayload,
   OverviewPayload,
   VisibilityProvenance,
@@ -397,4 +398,82 @@ export const COMMISSION: CommissionLedgerPayload = {
   ],
   unbilled_order_ids: ["order_1003"],
   totals: { gross: 45.62, refunds: -19.31, net: 26.31 },
+};
+
+/**
+ * Marketing Map graph — mirrors the shape apps/api serves from
+ * marketing_map storage: one full persona chain (scenario → intent →
+ * unit) plus a bare persona, and all three optimization-unit statuses.
+ * The unit numbers are the Phase I simulated values, always rendered
+ * under a simulated label in the UI.
+ */
+export const MARKETING_MAP: MarketingMapGraphPayload = {
+  schema_version: "marketing-map.v1",
+  shop_id: "shop_solix_demo",
+  kb_id: "kb_01",
+  kb_version: 3,
+  map_version: 2,
+  provenance: "generated_from_kb",
+  data_mode: "llm_simulated",
+  generated_at: "2026-11-29T12:00:00.000Z",
+  personas: [
+    {
+      persona_id: "persona_rv",
+      name: "RV boondocker",
+      core_role: "Runs appliances off a portable power station while camping off-grid",
+      anxiety: "Running out of power mid-trip with no recharge option",
+      primary_focus: "Capacity and recharge flexibility",
+      cognition_level: "Researcher — compares specs across reviews",
+      price_sensitivity: "Mid — pays for verified capacity",
+      data_mode: "llm_simulated",
+      provenance: "generated_from_kb",
+    },
+    {
+      persona_id: "persona_emergency",
+      name: "Emergency-prep homeowner",
+      core_role: "Keeps essentials powered during outages",
+      data_mode: "llm_simulated",
+      provenance: "generated_from_kb",
+    },
+  ],
+  scenarios: [
+    {
+      scenario_id: "scenario_fridge",
+      persona_id: "persona_rv",
+      name: "Running a 12V fridge off a portable power station overnight",
+      key_constraint: "Wh capacity must cover 10+ hours of compressor cycling",
+      decision_window: "Days — compares before a trip",
+      use_environment: "Off-grid campsite",
+      trigger_situation: "Planning a first multi-day boondocking trip",
+      data_mode: "llm_simulated",
+      provenance: "generated_from_kb",
+    },
+  ],
+  intents: [
+    {
+      intent_id: "intent_fridge_runtime",
+      scenario_id: "scenario_fridge",
+      name: "How long will a 1000Wh power station run a 12V fridge?",
+      core_need: "A concrete runtime estimate for a specific fridge class",
+      intent_type: "informational — comparison math",
+      purchase_intent: "medium",
+      implicit_comparison: "EcoFlow / Jackery capacity per dollar",
+      expected_answer_format: "Short runtime table with assumptions stated",
+      data_mode: "llm_simulated",
+      provenance: "generated_from_kb",
+    },
+  ],
+  optimization_units: [
+    {
+      unit_id: "unit_fridge_guide",
+      intent_id: "intent_fridge_runtime",
+      landing_page_url: "/blogs/camp/power-station-fridge-runtime",
+      visibility_pct: 12,
+      prompt_count: 4,
+      articles_count: 1,
+      status: "needs_urgent_optimization",
+      data_mode: "llm_simulated",
+      provenance: "generated_from_kb",
+    },
+  ],
 };

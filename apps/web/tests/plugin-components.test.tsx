@@ -10,6 +10,11 @@ import { EstimatedBadge, HeuristicBadge, SeverityBadge, VisibilityProvenanceBadg
 import { AttributionPanels, DemandGapTable, FunnelTable } from "../src/app/(plugin)/plugin/components/attribution-panels";
 import { IntentGroupTable, groupByPersonaStage } from "../src/app/(plugin)/plugin/components/buyer-intents-panels";
 import { CommissionPanels } from "../src/app/(plugin)/plugin/components/commission-panels";
+import {
+  MarketingMapBoard,
+  groupPersonaStacks,
+} from "../src/app/(plugin)/plugin/components/marketing-map-board";
+import { MarketingMapView } from "../src/app/(plugin)/plugin/components/marketing-map-view";
 import { SIDEBAR_ITEMS } from "../src/app/(plugin)/plugin/components/plugin-side-nav";
 import { dictionaryFor } from "../src/lib/plugin/i18n/dictionary";
 import { AffiliateVisitsPanel, SettlementPanel } from "../src/app/(plugin)/plugin/components/match-visit-panels";
@@ -44,6 +49,7 @@ import {
   COMMISSION,
   MATCH_SETTLED,
   MATCH_WITHHELD,
+  MARKETING_MAP,
   OVERVIEW,
   VISIBILITY_NOT_MEASURED,
   VISIBILITY_ROLLING,
@@ -62,11 +68,12 @@ import {
  * for simulated data. The embedded-app IA is asserted on SIDEBAR_ITEMS.
  */
 
-describe("SIDEBAR_ITEMS — the 7-item embedded sidebar IA", () => {
-  it("carries exactly the seven menu items in the mandated order", () => {
+describe("SIDEBAR_ITEMS — the 8-item embedded sidebar IA", () => {
+  it("carries exactly the eight menu items in the mandated order", () => {
     const hrefs = SIDEBAR_ITEMS.map((item) => item.href);
     expect(hrefs).toEqual([
       "/plugin/library",
+      "/plugin/marketing-map",
       "/plugin/audit",
       "/plugin/match",
       "/plugin/ai-traffic",
@@ -432,5 +439,121 @@ describe("small label helpers", () => {
   it("formats negative USD amounts with a minus sign", () => {
     expect(usd(-19.31)).toBe("−$19.31");
     expect(usd(19.31)).toBe("$19.31");
+  });
+});
+
+describe("MarketingMapBoard — the four-column board", () => {
+  const t = dictionaryFor("en");
+
+  it("renders the four column headers in reference order", () => {
+    const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
+    expect(html).toContain("User Persona");
+    expect(html).toContain("Use Scenario");
+    expect(html).toContain("Search Intent");
+    expect(html).toContain("Optimization Unit");
+  });
+
+  it("renders the persona, scenario, and intent field lists", () => {
+    const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
+    expect(html).toContain("Core Role");
+    expect(html).toContain("Anxiety");
+    expect(html).toContain("Cognition Level");
+    expect(html).toContain("Key Constraint");
+    expect(html).toContain("Decision Window");
+    expect(html).toContain("Trigger Situation");
+    expect(html).toContain("Core Need");
+    expect(html).toContain("Expected Answer Format");
+  });
+
+  it("renders all three optimization-unit status banners with their classes", () => {
+    const base = MARKETING_MAP.optimization_units[0];
+    if (base === undefined) {
+      throw new Error("fixture lost its unit");
+    }
+    const graph: typeof MARKETING_MAP = {
+      ...MARKETING_MAP,
+      optimization_units: [
+        base,
+        { ...base, unit_id: "unit_b", status: "needs_optimization" },
+        { ...base, unit_id: "unit_c", status: "performing_well" },
+      ],
+    };
+    const html = renderToStaticMarkup(<MarketingMapBoard graph={graph} t={t.marketingMap} />);
+    expect(html).toContain("mm-status-urgent");
+    expect(html).toContain("Needs urgent optimization");
+    expect(html).toContain("mm-status-needs-work");
+    expect(html).toContain("Needs optimization");
+    expect(html).toContain("mm-status-performing");
+    expect(html).toContain("Performing well");
+  });
+
+  it("renders visibility, prompt, and article counts on the unit card", () => {
+    const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
+    expect(html).toContain("12%");
+    expect(html).toContain("Visibility");
+  });
+
+  it("keeps a scenarioless persona visible instead of hiding it", () => {
+    const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
+    expect(html).toContain("Emergency-prep homeowner");
+  });
+
+  it("pairs each scenario with its persona and renders every unit for an intent", () => {
+    const stacks = groupPersonaStacks(MARKETING_MAP);
+    expect(stacks).toHaveLength(2);
+    const rv = stacks.find((stack) => stack.persona.persona_id === "persona_rv");
+    expect(rv?.scenarios[0]?.scenario.scenario_id).toBe("scenario_fridge");
+    expect(rv?.scenarios[0]?.intents[0]?.units.map((unit) => unit.unit_id)).toEqual([
+      "unit_fridge_guide",
+    ]);
+    const bare = stacks.find((stack) => stack.persona.persona_id === "persona_emergency");
+    expect(bare?.scenarios).toEqual([]);
+  });
+});
+
+describe("MarketingMapView — page render states", () => {
+  const t = dictionaryFor("en");
+  const noop = () => undefined;
+
+  it("renders a loading panel before the load resolves", () => {
+    const html = renderToStaticMarkup(<MarketingMapView loaded={null} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    expect(html).toContain("Marketing Map");
+  });
+
+  it("renders an error panel when the load fails", () => {
+    const loaded = { ok: false as const, error: { kind: "unavailable" as const, message: "The Plugin API is unreachable." } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    expect(html).toContain("The Plugin API is unreachable.");
+  });
+
+  it("renders the empty state with a single Generate action when no map exists", () => {
+    const loaded = { ok: true as const, data: { map: null } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    expect(html).toContain("No marketing map yet.");
+    expect(html).toContain("data-testid=\"marketing-map-empty\"");
+    expect(html).toContain("Generate map");
+    expect(html).not.toContain("marketing-map-board");
+  });
+
+  it("renders the generated state: provenance card, Regenerate, board, simulated labeling", () => {
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    expect(html).toContain("Regenerate");
+    expect(html).toContain("data-testid=\"marketing-map-board\"");
+    expect(html).toContain("generated_from_kb");
+    expect(html).toContain("Phase I simulated");
+  });
+
+  it("disables the action button while generating", () => {
+    const loaded = { ok: true as const, data: { map: null } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating generateError={null} onGenerate={noop} t={t} />);
+    expect(html).toContain("Generating…");
+    expect(html).toContain("disabled");
+  });
+
+  it("carries the narrow-view fallback class on the board", () => {
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    expect(html).toContain("mm-board");
   });
 });

@@ -45,6 +45,14 @@ export const AFFILIATE_CHANNELS = ["play", "ads"] as const;
  */
 export const BRAND_KNOWLEDGE_PROVENANCES = ["generated_from_site", "user_uploaded"] as const;
 
+/**
+ * Where the current marketing map came from. Phase I maps are always
+ * derived deterministically from the shop's Brand Knowledge base — there
+ * is no other sanctioned source yet, so the vocabulary has one member
+ * and every map response carries it.
+ */
+export const MARKETING_MAP_PROVENANCES = ["generated_from_kb"] as const;
+
 /** Commission rate bounds locked in design v1.3 (§1.7): 5–20%. */
 export const COMMISSION_RATE_MIN = 0.05;
 export const COMMISSION_RATE_MAX = 0.2;
@@ -58,3 +66,4 @@ export type CommissionEntryType = (typeof COMMISSION_ENTRY_TYPES)[number];
 export type CommissionStatus = (typeof COMMISSION_STATUSES)[number];
 export type AffiliateChannel = (typeof AFFILIATE_CHANNELS)[number];
 export type BrandKnowledgeProvenance = (typeof BRAND_KNOWLEDGE_PROVENANCES)[number];
+export type MarketingMapProvenance = (typeof MARKETING_MAP_PROVENANCES)[number];

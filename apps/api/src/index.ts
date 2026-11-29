@@ -96,3 +96,13 @@ export {
   type KeywordEnrichmentRun,
   type KeywordEnrichmentSource,
 } from "./plugin/keyword-enrichment/types.js";
+export { MarketingMapPipeline, mapContentKey, type MarketingMapPipelineDeps } from "./plugin/marketing-map/pipeline.js";
+export { DrizzleMarketingMapStore, type MarketingMapEntry, type MarketingMapStore } from "./plugin/marketing-map/store.js";
+export { registerMarketingMapRoutes, type MarketingMapDeps } from "./plugin/marketing-map/routes.js";
+export {
+  MarketingMapGraphSchema,
+  deriveOptimizationStatus,
+  type MarketingMapGraph,
+  type OptimizationUnitStatus,
+} from "./plugin/marketing-map/graph.js";
+

@@ -17,6 +17,7 @@ import type {
   AuditPayload,
   BuyerIntentPayload,
   CommissionLedgerPayload,
+  MarketingMapResponse,
   MatchPayload,
   OverviewPayload,
   RunDataMode,
@@ -36,6 +37,10 @@ export interface PluginApiClient {
   audit(shopId: string): Promise<PluginRead<AuditPayload>>;
   match(shopId: string): Promise<PluginRead<MatchPayload>>;
   commission(shopId: string): Promise<PluginRead<CommissionLedgerPayload>>;
+  /** The shop's current Marketing Map — 404 (NotFoundError) when none exists yet. */
+  marketingMap(shopId: string): Promise<PluginRead<MarketingMapResponse>>;
+  /** Regenerates the Marketing Map from the shop's Brand Knowledge base. */
+  generateMarketingMap(shopId: string): Promise<PluginRead<MarketingMapResponse>>;
 }
 
 interface ErrorEnvelope {
@@ -60,10 +65,10 @@ function dataModeFrom(headers: Headers): RunDataMode {
  * One fetch + guard for every read: parse the data_mode header, map the
  * route's typed error envelope onto the shared client error hierarchy.
  */
-async function pluginGet<T>(baseUrl: string, path: string): Promise<PluginRead<T>> {
+async function pluginFetch<T>(baseUrl: string, path: string, init: RequestInit): Promise<PluginRead<T>> {
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`);
+    response = await fetch(`${baseUrl}${path}`, init);
   } catch (cause) {
     throw new NetworkError("connection failed", { cause });
   }
@@ -76,6 +81,10 @@ async function pluginGet<T>(baseUrl: string, path: string): Promise<PluginRead<T
     throw new NotFoundError(response.status, "not_found", body, detail);
   }
   throw new UnexpectedStatusError(response.status, "plugin_error", body, detail);
+}
+
+function pluginGet<T>(baseUrl: string, path: string): Promise<PluginRead<T>> {
+  return pluginFetch<T>(baseUrl, path, {});
 }
 
 export function createPluginClient(baseUrl: string): PluginApiClient {
@@ -95,5 +104,15 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
     audit: (shopId) => get<AuditPayload>(`/v1/plugin/shops/${shopId}/audit`)(),
     match: (shopId) => get<MatchPayload>(`/v1/plugin/shops/${shopId}/match`)(),
     commission: (shopId) => get<CommissionLedgerPayload>(`/v1/plugin/shops/${shopId}/commission`)(),
+    marketingMap: (shopId) => get<MarketingMapResponse>(`/v1/plugin/marketing-map?shop_id=${shopId}`)(),
+    generateMarketingMap: (shopId) => {
+      const post = (path: string, body: unknown) =>
+        pluginFetch<MarketingMapResponse>(baseUrl, path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      return post("/v1/plugin/marketing-map/generate", { shop_id: shopId });
+    },
   };
 }
