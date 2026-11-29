@@ -435,6 +435,7 @@ test("hubs: audit and match render the library-style card grid", async ({ page }
 
   await page.goto("/plugin/match");
   const matchCards = page.locator(".iv-module-grid .iv-link-card");
+  await expect(page.locator("h1")).toHaveText("Intent Match");
   await expect(matchCards).toHaveCount(3);
   await expect(matchCards.nth(0)).toContainText("Intent → Page");
   await expect(matchCards.nth(1)).toContainText("Intent Affiliate Visit");
