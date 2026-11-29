@@ -4,9 +4,9 @@ description: >
   Researches a merchant's public storefront and produces a single Brand
   Knowledge Base Markdown file (or accepts a merchant-uploaded one) through
   permission-gated crawl, evidence-cited extraction, search-demand
-  enrichment, and PSI (Persona, Scenario, Intent) modeling. Use when an
-  agent needs a versioned, evidence-backed knowledge base and intent
-  research for an e-commerce site.
+  enrichment, competitor analysis, and PSI (Persona, Scenario, Intent)
+  modeling. Use when an agent needs a versioned, evidence-backed knowledge
+  base and intent research for an e-commerce site.
 ---
 
 # Site Research — Brand Knowledge Base
@@ -91,6 +91,28 @@ Request: `{"shop_id": "..."}` → `202 {"job_id","shop_id","status":"queued"}`
 Starts an async job: robots-gated bounded crawl of `https://<shop_domain>`,
 evidence-cited profile extraction, then one LLM pass that writes the KB as
 a single Markdown file (sections below). Returns immediately; poll GET.
+
+Optional `competitors` block adds competitor analysis (see procedure step 8):
+
+```json
+{
+  "shop_id": "...",
+  "competitors": {
+    "merchant_provided": ["Rival Name (rival-domain.example)", "other.example"],
+    "serp_keywords": ["portable power station"],
+    "infer_candidates": true
+  }
+}
+```
+
+- `merchant_provided` — competitor names/domains the merchant listed in
+  their KB upload or edit. Rendered `merchant_provided`.
+- `serp_keywords` — the store's core keywords; who ranks for them
+  (treg.to organic SERP, the store's own domain excluded) becomes
+  `research_derived` candidates. Omit or pass `[]` to skip.
+- `infer_candidates` — one extra LLM pass proposes same-category
+  candidates from the researched KB. Rendered `llm_simulated` —
+  explicitly labeled simulated, never crawled as if confirmed.
 
 ### GET /v1/plugin/brand-knowledge?shop_id=...
 
@@ -297,7 +319,8 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
    site-researched knowledge: `POST /generate`, then poll GET until
    `ready`. The KB document has exactly these sections:
    `# Brand Profile`, `## Products & Offerings`, `## Positioning`,
-   `## Audiences`, `## Key Constraints`.
+   `## Audiences`, `## Competitors` (pipeline-rendered, see step 8 —
+   the generation model does not write it), and `## Key Constraints`.
 3. **Merchant has their own KB?** Prefer upload: `POST /upload` with the
    file's name and text content. Uploaded content is used verbatim —
    never rewrite, summarize, or "improve" it before storing.
@@ -325,7 +348,37 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
    pages feed product-level work; `uncertain` pages are listed with their
    evidence and may need a human look — never silently drop them, and
    never promote them to product pages without new evidence.
-8. **AI visibility baseline (labeled procedure step, not a measurement
+8. **Competitor analysis (site-research 竞品分析).** With the KB ready,
+   identify and research competitors into the KB's `## Competitors`
+   section by re-running `POST /generate` with a `competitors` block.
+   Three identification sources, each rendered with its own provenance
+   label — never mix them:
+   - **merchant_provided** — competitors the merchant names in their KB
+     upload or edit. The most authoritative source; render with the
+     merchant's own wording as the evidence.
+   - **research_derived** — competitors evidenced by research: who ranks
+     for the store's core keywords (treg.to organic SERP via
+     `serp_keywords`; the store's own domain is always excluded), plus
+     what a robots-gated bounded crawl of a confirmed competitor's public
+     pages (home/product) extracts — positioning, price range, key
+     products, each with its snapshot or SERP-row citation. If the
+     competitor's robots.txt denies the crawl or the site is unreachable,
+     record it as `unavailable` with the typed reason — do not work
+     around the denial and do not invent profile fields.
+   - **llm_simulated** — same-category candidates a model proposes from
+     the researched KB (`infer_candidates`). These carry NO crawled
+     evidence and render with an explicit `SIMULATED` hint; treat them
+     as leads to confirm (merchant confirmation or a successful crawl
+     upgrades them), never as established facts.
+   Rules that hold across all sources: a record exists only with a
+   provenance label and an evidence citation; absent evidence means the
+   field stays empty — never a guess written as fact; with no competitor
+   inputs at all the section reads `none recorded` rather than
+   fabricating rivals. Competitor analysis is platform-agnostic: it
+   never changes the URL-pattern heuristics of the platform-detection
+   table. The section persists with the KB's existing versioning and is
+   readable through the GET route like every other section.
+9. **AI visibility baseline (labeled procedure step, not a measurement
    API).** Where a baseline is wanted, run 10 cold-start prompts (no
    prior conversation) across ChatGPT Search, Perplexity, Google AI
    Overviews, and Gemini and record which sources each answer cites.
@@ -366,7 +419,7 @@ so keyword research alone is an input, never the analysis.
 Identify the business model (DTC storefront, marketplace, B2B,
 affiliate), the value proposition, and the technical/formulation moats
 from the KB (evidence-cited), and run the AI visibility baseline as
-procedure step 7 above — labeled, qualitative, never presented as
+procedure step 9 above — labeled, qualitative, never presented as
 measured conversions.
 
 ### Step 2 — 4-dimension persona modeling

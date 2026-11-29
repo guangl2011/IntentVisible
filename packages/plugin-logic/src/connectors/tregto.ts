@@ -653,3 +653,73 @@ export function parseAiSearchAnswer(body: unknown): AiSearchAnswer {
     "treg.to AI answer body matches none of the recognized provider shapes",
   );
 }
+// ── treg-native SERP for competitor identification (site-research 竞品分析) ──
+
+/**
+ * Live organic-SERP transport for competitor identification, aimed at the
+ * treg-native tool the live catalog discovery resolves — NOT the broken
+ * `dataforseo.*` passthrough, which mangles array request bodies and fails
+ * with a 40503 tasks envelope. Two things are deliberately injected:
+ *
+ * - `toolUrl` — the treg-native SERP tool id, discovered from the live
+ *   treg catalog at wiring time. There is no default: unverified tool ids
+ *   are never hardcoded.
+ * - `parseBody` — the live response shape. The verified treg-native volume
+ *   tool returns `{_treg, output: {rows: [...]}, raw}`; no SERP tool shape
+ *   has been verified yet, so the parser is supplied together with the
+ *   tool id during live verification, never guessed.
+ *
+ * The domain-level result is the same `OrganicSerpResponse` the enrichment
+ * surface uses. Every call keeps the public-intel boundary: the payload
+ * runs assertNotMerchantPrivate, and auth is `X-Treg-Token` (Bearer 402s).
+ */
+export class TregNativeSerpClient {
+  constructor(
+    private readonly token: string,
+    private readonly toolUrl: string,
+    private readonly parseBody: (body: unknown) => OrganicSerpResponse,
+    private readonly fetchImpl: TregFetchLike = fetch as unknown as TregFetchLike,
+  ) {
+    if (!token) {
+      throw new ConnectorStubError("treg.to client requires a token (pay-per-call)");
+    }
+    if (!toolUrl) {
+      throw new ConnectorStubError(
+        "treg-native SERP requires a tool URL discovered from the live treg catalog — it is never guessed",
+      );
+    }
+  }
+
+  async fetchSerp(request: { keywords: string[] }): Promise<OrganicSerpResponse> {
+    const payload = { keywords: request.keywords };
+    assertNotMerchantPrivate(payload);
+    let response: Response;
+    try {
+      response = await this.fetchImpl(this.toolUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          // X-Treg-Token bills the prepaid balance; Bearer reaches the
+          // keyless MPP payment flow and 402s (verified live 2026-11-29).
+          "x-treg-token": this.token,
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch (cause) {
+      throw new TregUnavailableError(`treg.to unreachable at ${this.toolUrl}: ${String(cause)}`);
+    }
+    if (response.status === 429) {
+      throw new TregRateLimitedError(`treg.to rate-limited the call to ${this.toolUrl}`);
+    }
+    if (!response.ok) {
+      throw new TregUnavailableError(`treg.to returned ${response.status} for ${this.toolUrl}`);
+    }
+    let bodyJson: unknown;
+    try {
+      bodyJson = await response.json();
+    } catch {
+      throw new TregInvalidResponseError(`treg.to returned a non-JSON body for ${this.toolUrl}`);
+    }
+    return this.parseBody(bodyJson);
+  }
+}
