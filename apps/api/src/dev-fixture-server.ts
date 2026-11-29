@@ -42,6 +42,13 @@ import {
   DrizzleVisibilityPromptSetStore,
   DrizzleVisibilityRunStore,
 } from "./plugin/site-visibility/store.js";
+import { SiteIntentPipeline } from "./plugin/site-intent/pipeline.js";
+import { DrizzleSiteIntentStore } from "./plugin/site-intent/store.js";
+import { DrizzleProductInventoryStore } from "./plugin/product-inventory/store.js";
+import type {
+  InventoryCrawlResult,
+  ProductInventoryCrawler,
+} from "./plugin/product-inventory/types.js";
 import { DEMO_SHOP_ID, SEED_AS_OF } from "@intentvisible/plugin-schema/seed";
 import {
   TEST_ACCESS_TOKEN,
@@ -140,6 +147,55 @@ const catalogPageFixture: RoutedResponse = {
   }),
 };
 
+/**
+ * The fixture product-inventory crawler: a deterministic offline stand-in
+ * for the real robots-aware crawler. Returns the same shape the real
+ * crawl produces (Shopify product pages with schema.org + add-to-cart
+ * evidence, a home page, robots allowed) so the demo/e2e inventory run
+ * exercises the genuine classification and persistence path with zero
+ * network. Never mounted outside the fixture server.
+ */
+class FixtureInventoryCrawler implements ProductInventoryCrawler {
+  async crawl(siteUrl: string): Promise<InventoryCrawlResult> {
+    const origin = new URL(siteUrl).origin;
+    const productPage = (title: string): string =>
+      [
+        `<html><head><title>${title}</title>`,
+        '<script src="https://cdn.shopify.com/s/files/1/0000/shop.js"></script>',
+        `<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"${title}"}</script>`,
+        '</head><body><form action="/cart/add" method="post"><button name="add">Add to cart</button></form></body></html>',
+      ].join("");
+    return {
+      siteUrl,
+      pages: [
+        {
+          url: `${origin}/products/s2000-portable-power-station`,
+          headers: { "x-shopid": "demo" },
+          rawHtml: productPage("S2000 Portable Power Station — Solix Demo"),
+          discoveredBy: "sitemap",
+          sitemapSource: `${origin}/sitemap_products.xml`,
+        },
+        {
+          url: `${origin}/products/merino-camp-blanket`,
+          headers: { "x-shopid": "demo" },
+          rawHtml: productPage("Merino Camp Blanket — Solix Demo"),
+          discoveredBy: "sitemap",
+          sitemapSource: `${origin}/sitemap_products.xml`,
+        },
+        {
+          url: `${origin}/`,
+          headers: { "x-shopid": "demo" },
+          rawHtml: '<html><head><title>Solix Demo</title><script src="https://cdn.shopify.com/theme.js"></script></head><body>Home</body></html>',
+          discoveredBy: "seed",
+          sitemapSource: null,
+        },
+      ],
+      failures: [],
+      robots: { rootAllowed: true, sitemaps: [`${origin}/sitemap.xml`] },
+    };
+  }
+}
+
 async function main(): Promise<void> {
   const deps = await makeDeps({
     graphQLPost: routedGraphQLPost([shopFixture, catalogPageFixture]).post,
@@ -210,6 +266,7 @@ async function main(): Promise<void> {
   });
 
   const marketingMapStore = new DrizzleMarketingMapStore(pluginDb);
+  const productInventoryStore = new DrizzleProductInventoryStore(pluginDb);
   const marketingMapPipeline = new MarketingMapPipeline({
     mapStore: marketingMapStore,
     readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
@@ -247,6 +304,28 @@ async function main(): Promise<void> {
     marketingMap: {
       shops: new DrizzlePluginReadStore(pluginDb),
       pipeline: marketingMapPipeline,
+    },
+
+    // Product & SKU inventory on the fixture crawler: the genuine
+    // classification + persistence path over deterministic offline pages
+    // (no network — the demo/e2e surface stays fixture-bound).
+    productInventory: {
+      shops: new DrizzlePluginReadStore(pluginDb),
+      crawler: new FixtureInventoryCrawler(),
+      store: productInventoryStore,
+      nowIso: () => clock.isoNow(),
+    },
+
+    // Site-intent matching: deterministic by default (no provider, no
+    // network); each run pins the map row and inventory run it matched.
+    siteIntent: {
+      shops: new DrizzlePluginReadStore(pluginDb),
+      pipeline: new SiteIntentPipeline({
+        store: new DrizzleSiteIntentStore(pluginDb),
+        readMarketingMap: (shopId) => marketingMapStore.current(shopId),
+        readInventory: (shopId) => productInventoryStore.latest(shopId),
+        clock,
+      }),
     },
 
     // Site-visibility: prompt generation from the Marketing Map and the

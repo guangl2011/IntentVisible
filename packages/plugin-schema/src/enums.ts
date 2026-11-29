@@ -63,6 +63,15 @@ export const MARKETING_MAP_PROVENANCES = ["generated_from_kb"] as const;
 export const VISIBILITY_PROMPT_PROVENANCES = ["generated_from_kb"] as const;
 export const VISIBILITY_RUN_PROVENANCES = ["treg_measured"] as const;
 
+/**
+ * Where an intent↔page match run came from. Phase I matches are always
+ * produced by the site-intent matcher over the shop's own Marketing Map
+ * and product inventory — there is no merchant-authored or measured
+ * source yet, so the vocabulary has one member and every match response
+ * carries it.
+ */
+export const SITE_INTENT_PROVENANCES = ["generated"] as const;
+
 /** Commission rate bounds locked in design v1.3 (§1.7): 5–20%. */
 export const COMMISSION_RATE_MIN = 0.05;
 export const COMMISSION_RATE_MAX = 0.2;
@@ -79,3 +88,4 @@ export type BrandKnowledgeProvenance = (typeof BRAND_KNOWLEDGE_PROVENANCES)[numb
 export type MarketingMapProvenance = (typeof MARKETING_MAP_PROVENANCES)[number];
 export type VisibilityPromptProvenance = (typeof VISIBILITY_PROMPT_PROVENANCES)[number];
 export type VisibilityRunProvenance = (typeof VISIBILITY_RUN_PROVENANCES)[number];
+export type SiteIntentProvenance = (typeof SITE_INTENT_PROVENANCES)[number];

@@ -318,3 +318,44 @@ export interface ProductInventoryPayload {
   created_at: string;
   pages: ProductInventoryPagePayload[];
 }
+
+/** One ranked landing page matched to a search intent (the run payload's page unit). */
+export interface SiteIntentPageMatchPayload {
+  url: string;
+  title: string | null;
+  rank: number;
+  score: number;
+  rationale: { product_alignment: string; persona_fit: string; scenario_fit: string };
+  evidence: Array<{ kind: string; detail: string }>;
+}
+
+/** One search intent's match record — matched pages or the explicit unmatched state. */
+export interface SiteIntentRecordPayload {
+  intent_id: string;
+  scenario_id: string;
+  persona_id: string;
+  status: "matched" | "unmatched";
+  matches: SiteIntentPageMatchPayload[];
+}
+
+/** The run payload inside the site-intent responses — provenance is always `generated`. */
+export interface SiteIntentRunPayload {
+  run_id: string;
+  shop_id: string;
+  version: number;
+  map_id: string;
+  map_version: number;
+  inventory_run_id: string;
+  inventory_version: number;
+  provenance: "generated";
+  matching_mode: "deterministic" | "llm_assisted";
+  intents: SiteIntentRecordPayload[];
+  created_at: string;
+}
+
+/** The GET /v1/plugin/site-intent and POST .../match response body. */
+export interface SiteIntentResponse {
+  shop_id: string;
+  provenance: "generated";
+  run: SiteIntentRunPayload;
+}

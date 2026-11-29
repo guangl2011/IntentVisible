@@ -22,6 +22,7 @@ import type {
   OverviewPayload,
   ProductInventoryPayload,
   RunDataMode,
+  SiteIntentResponse,
 } from "./types";
 
 /** A payload plus the data mode the API served it in. */
@@ -46,6 +47,10 @@ export interface PluginApiClient {
   productInventory(shopId: string): Promise<PluginRead<ProductInventoryPayload>>;
   /** Runs a new product landing-page inventory crawl (POST). */
   generateProductInventory(shopId: string): Promise<PluginRead<ProductInventoryPayload>>;
+  /** The shop's latest intent↔page match run (GET) — 404 (NotFoundError) when none exists yet. */
+  siteIntent(shopId: string): Promise<PluginRead<SiteIntentResponse>>;
+  /** Runs (or idempotently returns) the intent↔page match (POST). */
+  runSiteIntentMatch(shopId: string): Promise<PluginRead<SiteIntentResponse>>;
 }
 
 interface ErrorEnvelope {
@@ -111,6 +116,13 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
     commission: (shopId) => get<CommissionLedgerPayload>(`/v1/plugin/shops/${shopId}/commission`)(),
     marketingMap: (shopId) => get<MarketingMapResponse>(`/v1/plugin/marketing-map?shop_id=${shopId}`)(),
     productInventory: (shopId) => get<ProductInventoryPayload>(`/v1/plugin/products/inventory?shop_id=${shopId}`)(),
+    siteIntent: (shopId) => get<SiteIntentResponse>(`/v1/plugin/site-intent?shop_id=${shopId}`)(),
+    runSiteIntentMatch: (shopId) =>
+      pluginFetch<SiteIntentResponse>(baseUrl, "/v1/plugin/site-intent/match", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ shop_id: shopId }),
+      }),
     generateProductInventory: (shopId) =>
       pluginFetch<ProductInventoryPayload>(baseUrl, "/v1/plugin/products/inventory", {
         method: "POST",

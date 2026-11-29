@@ -3,7 +3,11 @@
 import { ErrorPanel, LoadingPanel } from "../../../(dashboard)/components/panels";
 import type { Dictionary } from "../../../../lib/plugin/i18n/dictionary";
 import type { LoadResult } from "../../../../lib/plugin/load";
-import type { ProductInventoryPayload, ProductInventoryPagePayload } from "../../../../lib/plugin/types";
+import type {
+  ProductInventoryPayload,
+  ProductInventoryPagePayload,
+  SiteIntentRunPayload,
+} from "../../../../lib/plugin/types";
 
 /**
  * Presentational product-landing-page inventory states, extracted from the
@@ -11,13 +15,25 @@ import type { ProductInventoryPayload, ProductInventoryPagePayload } from "../..
  * conservative empty state (no run has ever been persisted — "not yet
  * researched", never "zero products"), and the run table with
  * classification badges, per-page evidence, and provenance labels.
+ *
+ * The site-intent match run (when one exists) adds the per-page
+ * "matched intents" indication and the unmatched-intents summary —
+ * intents with no matching page are a real optimization gap, never a
+ * forced match.
  */
 
 export interface ProductInventoryViewProps {
-  loaded: LoadResult<ProductInventoryPayload | null> | null;
+  loaded: LoadResult<{
+    inventory: ProductInventoryPayload | null;
+    siteIntent: SiteIntentRunPayload | null;
+    intentNames: Record<string, string>;
+  }> | null;
   running: boolean;
   runError: string | null;
   onRun: () => void;
+  matching: boolean;
+  matchError: string | null;
+  onRunMatch: () => void;
   t: Dictionary;
 }
 
@@ -55,9 +71,35 @@ function provenanceLabel(provenance: ProductInventoryPagePayload["provenance"], 
   return provenance === "crawl_measured" ? t.products.inventory.crawlMeasured : t.products.inventory.heuristic;
 }
 
-export function ProductInventoryView({ loaded, running, runError, onRun, t }: ProductInventoryViewProps) {
-  const inventory = loaded?.ok ? loaded.data : null;
+/** Inverts the run into page URL → the intents that matched it. */
+function intentsByPage(run: SiteIntentRunPayload): Map<string, Array<{ intentId: string; status: "matched" | "unmatched" }>> {
+  const byPage = new Map<string, Array<{ intentId: string; status: "matched" | "unmatched" }>>();
+  for (const record of run.intents) {
+    for (const match of record.matches) {
+      const existing = byPage.get(match.url) ?? [];
+      existing.push({ intentId: record.intent_id, status: record.status });
+      byPage.set(match.url, existing);
+    }
+  }
+  return byPage;
+}
+
+export function ProductInventoryView({
+  loaded,
+  running,
+  runError,
+  onRun,
+  matching,
+  matchError,
+  onRunMatch,
+  t,
+}: ProductInventoryViewProps) {
+  const data = loaded?.ok ? loaded.data : null;
+  const inventory = data?.inventory ?? null;
+  const siteIntent = data?.siteIntent ?? null;
+  const intentNames = data?.intentNames ?? {};
   const inv = t.products.inventory;
+  const st = t.siteIntent;
 
   if (loaded === null) {
     return <LoadingPanel label={inv.title} />;
@@ -81,6 +123,9 @@ export function ProductInventoryView({ loaded, running, runError, onRun, t }: Pr
     );
   }
 
+  const byPage = siteIntent === null ? new Map<string, Array<{ intentId: string; status: "matched" | "unmatched" }>>() : intentsByPage(siteIntent);
+  const unmatched = siteIntent?.intents.filter((record) => record.status === "unmatched") ?? [];
+
   return (
     <section data-testid="product-inventory">
       <div className="card" data-testid="product-inventory-meta">
@@ -98,6 +143,22 @@ export function ProductInventoryView({ loaded, running, runError, onRun, t }: Pr
           {running ? inv.running : inv.rerun}
         </button>
       </div>
+      {/* The intent↔page match run over this inventory — per-page matched
+          intents below, versioned on its own. Idempotent re-runs. */}
+      <div className="card" data-testid="site-intent-controls">
+        <p className="muted">{st.emptyHint}</p>
+        {siteIntent !== null ? (
+          <p className="muted">
+            {st.versionLabel(siteIntent.version)} · {st.modeLabel}:{" "}
+            <span className="mono">{siteIntent.matching_mode}</span> · {st.provenanceLabel}:{" "}
+            <span className="mono">{siteIntent.provenance}</span>
+          </p>
+        ) : null}
+        {matchError !== null ? <ErrorPanel message={matchError} /> : null}
+        <button type="button" className="primary" data-testid="site-intent-run" disabled={matching} onClick={onRunMatch}>
+          {matching ? st.running : siteIntent === null ? st.run : st.rerun}
+        </button>
+      </div>
       <table className="table" data-testid="product-inventory-table">
         <thead>
           <tr>
@@ -105,36 +166,67 @@ export function ProductInventoryView({ loaded, running, runError, onRun, t }: Pr
             <th>{inv.headers.title}</th>
             <th>{inv.headers.classification}</th>
             <th>{inv.headers.evidence}</th>
+            <th>{st.matchedIntents}</th>
           </tr>
         </thead>
         <tbody>
-          {inventory.pages.map((page) => (
-            <tr key={page.url}>
-              <td className="mono">
-                <a href={page.url} target="_blank" rel="noreferrer">
-                  {page.url}
-                </a>
-              </td>
-              <td>{page.title ?? "—"}</td>
-              <td>
-                <span className={classificationBadgeClass(page.classification)}>
-                  {classificationLabel(page.classification, t)}
-                </span>{" "}
-                <span className={provenanceBadgeClass(page.provenance)}>{provenanceLabel(page.provenance, t)}</span>
-              </td>
-              <td>
-                <ul className="muted">
-                  {page.evidence.map((item, index) => (
-                    <li key={`${item.kind}-${index}`}>
-                      <span className="mono">{item.kind}</span> — {item.detail}
-                    </li>
-                  ))}
-                </ul>
-              </td>
-            </tr>
-          ))}
+          {inventory.pages.map((page) => {
+            const matched = byPage.get(page.url) ?? [];
+            return (
+              <tr key={page.url}>
+                <td className="mono">
+                  <a href={page.url} target="_blank" rel="noreferrer">
+                    {page.url}
+                  </a>
+                </td>
+                <td>{page.title ?? "—"}</td>
+                <td>
+                  <span className={classificationBadgeClass(page.classification)}>
+                    {classificationLabel(page.classification, t)}
+                  </span>{" "}
+                  <span className={provenanceBadgeClass(page.provenance)}>{provenanceLabel(page.provenance, t)}</span>
+                </td>
+                <td>
+                  <ul className="muted">
+                    {page.evidence.map((item, index) => (
+                      <li key={`${item.kind}-${index}`}>
+                        <span className="mono">{item.kind}</span> — {item.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </td>
+                <td data-testid={`page-matched-intents-${page.url}`}>
+                  {matched.length === 0 ? (
+                    <span className="muted">—</span>
+                  ) : (
+                    matched.map(({ intentId }) => (
+                      <span key={intentId} className="badge badge-neutral" data-testid={`page-matched-intent-${intentId}`}>
+                        {intentNames[intentId] ?? intentId}
+                      </span>
+                    ))
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
+      {siteIntent !== null && unmatched.length > 0 ? (
+        <div className="card" data-testid="unmatched-intents">
+          <div className="intent-head">
+            <h3>{st.unmatchedTitle}</h3>
+          </div>
+          <p className="muted">{st.unmatchedSummary(unmatched.length)}</p>
+          <ul>
+            {unmatched.map((record) => (
+              <li key={record.intent_id}>
+                {intentNames[record.intent_id] ?? record.intent_id}{" "}
+                <span className="badge badge-PENDING_APPROVAL">{st.unmatchedBadge}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </section>
   );
 }

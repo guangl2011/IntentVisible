@@ -54,6 +54,10 @@ import {
   registerProductInventoryRoutes,
   type ProductInventoryDeps,
 } from "./plugin/product-inventory/routes.js";
+import {
+  registerSiteIntentRoutes,
+  type SiteIntentDeps,
+} from "./plugin/site-intent/routes.js";
 
 export interface ApiDeps {
   pipeline: AnalyzePipeline;
@@ -110,6 +114,14 @@ export interface ApiDeps {
    * versioned per shop, plus the GET read for the latest run.
    */
   productInventory?: ProductInventoryDeps;
+
+  /**
+   * When the site-intent surface is composed, /v1/plugin/site-intent
+   * mounts: intent↔page matching over the shop's Marketing Map and
+   * product inventory (synchronous, idempotent, versioned), with the
+   * optional LLM-assisted mode through the provider adapter.
+   */
+  siteIntent?: SiteIntentDeps;
 }
 
 const MarketsSchema = z
@@ -245,6 +257,10 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
 
   if (deps.productInventory) {
     registerProductInventoryRoutes(app, deps.productInventory);
+  }
+
+  if (deps.siteIntent) {
+    registerSiteIntentRoutes(app, deps.siteIntent);
   }
 
   if (deps.keywordEnrichment) {

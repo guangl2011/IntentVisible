@@ -15,8 +15,10 @@ import {
   groupPersonaStacks,
 } from "../src/app/(plugin)/plugin/components/marketing-map-board";
 import { MarketingMapView } from "../src/app/(plugin)/plugin/components/marketing-map-view";
+import { ProductInventoryView } from "../src/app/(plugin)/plugin/components/products-inventory-view";
 import { SIDEBAR_ITEMS } from "../src/app/(plugin)/plugin/components/plugin-side-nav";
 import { dictionaryFor } from "../src/lib/plugin/i18n/dictionary";
+import type { SiteIntentRunPayload } from "../src/lib/plugin/types";
 import { AffiliateVisitsPanel, SettlementPanel } from "../src/app/(plugin)/plugin/components/match-visit-panels";
 import {
   CrawlCoverageCard,
@@ -51,6 +53,8 @@ import {
   MATCH_WITHHELD,
   MARKETING_MAP,
   OVERVIEW,
+  PRODUCT_INVENTORY,
+  SITE_INTENT_RUN,
   VISIBILITY_NOT_MEASURED,
   VISIBILITY_ROLLING,
   VISIBILITY_SINGLE_DAY,
@@ -443,9 +447,11 @@ describe("small label helpers", () => {
 
 describe("MarketingMapBoard — the three-column board", () => {
   const t = dictionaryFor("en");
+  const renderBoard = (siteIntent: SiteIntentRunPayload | null) =>
+    renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} siteIntent={siteIntent} t={t.marketingMap} st={t.siteIntent} />);
 
   it("renders the three column headers in reference order and no fourth column", () => {
-    const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
+    const html = renderBoard(null);
     expect(html).toContain("User Persona");
     expect(html).toContain("Use Scenario");
     expect(html).toContain("Search Intent");
@@ -453,7 +459,7 @@ describe("MarketingMapBoard — the three-column board", () => {
   });
 
   it("renders the persona, scenario, and intent field lists", () => {
-    const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
+    const html = renderBoard(null);
     expect(html).toContain("Core Role");
     expect(html).toContain("Anxiety");
     expect(html).toContain("Cognition Level");
@@ -465,14 +471,14 @@ describe("MarketingMapBoard — the three-column board", () => {
   });
 
   it("renders no optimization-unit card, status banner, or simulated metrics", () => {
-    const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
+    const html = renderBoard(null);
     expect(html).not.toContain("mm-card-unit");
     expect(html).not.toContain("mm-status-banner");
     expect(html).not.toContain("Visibility");
   });
 
   it("keeps a scenarioless persona visible instead of hiding it", () => {
-    const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
+    const html = renderBoard(null);
     expect(html).toContain("Emergency-prep homeowner");
   });
 
@@ -483,55 +489,163 @@ describe("MarketingMapBoard — the three-column board", () => {
     expect(rv?.scenarios[0]?.scenario.scenario_id).toBe("scenario_fridge");
     expect(rv?.scenarios[0]?.intents.map((intent) => intent.intent_id)).toEqual([
       "intent_fridge_runtime",
+      "intent_whole_home_backup",
     ]);
     const bare = stacks.find((stack) => stack.persona.persona_id === "persona_emergency");
     expect(bare?.scenarios).toEqual([]);
+  });
+
+  it("renders no match block on intent cards when no match run exists", () => {
+    const html = renderBoard(null);
+    expect(html).not.toContain("intent-matches-");
+    expect(html).not.toContain("Matched landing pages");
+  });
+
+  it("shows each intent's matched pages with rank, score, and evidence rationale", () => {
+    const html = renderBoard(SITE_INTENT_RUN);
+    expect(html).toContain("Matched landing pages");
+    expect(html).toContain("solix-c1000");
+    expect(html).toContain("#1");
+    expect(html).toContain("0.72");
+    expect(html).toContain("960Wh LFP capacity");
+    expect(html).toContain("Product alignment");
+    expect(html).toContain("Persona fit");
+    expect(html).toContain("Scenario fit");
+  });
+
+  it("marks an intent with no matching page as explicitly unmatched, never a forced match", () => {
+    const html = renderBoard(SITE_INTENT_RUN);
+    expect(html).toContain("no matching page");
+    expect(html).toContain('data-testid="intent-matches-intent_whole_home_backup"');
+    // The unmatched intent renders no page links.
+    const unmatchedBlock = html.split('data-testid="intent-matches-intent_whole_home_backup"')[1]?.split("</div>")[0] ?? "";
+    expect(unmatchedBlock).not.toContain("solix.example.com");
+  });
+
+  it("does not invent matches for intents absent from the run", () => {
+    const partial: SiteIntentRunPayload = { ...SITE_INTENT_RUN, intents: [SITE_INTENT_RUN.intents[0]!] };
+    const html = renderBoard(partial);
+    expect(html).not.toContain("intent_whole_home_backup");
   });
 });
 
 describe("MarketingMapView — page render states", () => {
   const t = dictionaryFor("en");
   const noop = () => undefined;
+  const viewProps = {
+    generating: false,
+    generateError: null,
+    onGenerate: noop,
+    matching: false,
+    matchError: null,
+    onRunMatch: noop,
+  };
 
   it("renders a loading panel before the load resolves", () => {
-    const html = renderToStaticMarkup(<MarketingMapView loaded={null} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    const html = renderToStaticMarkup(<MarketingMapView loaded={null} {...viewProps} t={t} />);
     expect(html).toContain("Marketing Map");
   });
 
   it("renders an error panel when the load fails", () => {
     const loaded = { ok: false as const, error: { kind: "unavailable" as const, message: "The Plugin API is unreachable." } };
-    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain("The Plugin API is unreachable.");
   });
 
   it("renders the empty state with a single Generate action when no map exists", () => {
-    const loaded = { ok: true as const, data: { map: null } };
-    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    const loaded = { ok: true as const, data: { map: null, siteIntent: null } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain("No marketing map yet.");
-    expect(html).toContain("data-testid=\"marketing-map-empty\"");
+    expect(html).toContain('data-testid="marketing-map-empty"');
     expect(html).toContain("Generate map");
     expect(html).not.toContain("marketing-map-board");
   });
 
   it("renders the generated state: provenance card, Regenerate, board, simulated labeling", () => {
-    const loaded = { ok: true as const, data: { map: MARKETING_MAP } };
-    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP, siteIntent: null } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain("Regenerate");
-    expect(html).toContain("data-testid=\"marketing-map-board\"");
+    expect(html).toContain('data-testid="marketing-map-board"');
     expect(html).toContain("generated_from_kb");
     expect(html).toContain("Phase I simulated");
   });
 
+  it("offers the intent↔page match action alongside the map controls", () => {
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP, siteIntent: null } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).toContain('data-testid="site-intent-run"');
+    expect(html).toContain("Match intents to pages");
+  });
+
+  it("labels an existing match run with its version, mode, and provenance", () => {
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP, siteIntent: SITE_INTENT_RUN } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).toContain("Match run v1");
+    expect(html).toContain("deterministic");
+    expect(html).toContain("Re-run matching");
+  });
+
   it("disables the action button while generating", () => {
-    const loaded = { ok: true as const, data: { map: null } };
-    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating generateError={null} onGenerate={noop} t={t} />);
+    const loaded = { ok: true as const, data: { map: null, siteIntent: null } };
+    const html = renderToStaticMarkup(
+      <MarketingMapView loaded={loaded} generating generateError={null} onGenerate={noop} matching={false} matchError={null} onRunMatch={noop} t={t} />,
+    );
     expect(html).toContain("Generating…");
     expect(html).toContain("disabled");
   });
 
   it("carries the narrow-view fallback class on the board", () => {
-    const loaded = { ok: true as const, data: { map: MARKETING_MAP } };
-    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} generating={false} generateError={null} onGenerate={noop} t={t} />);
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP, siteIntent: null } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain("mm-board");
   });
 });
+
+describe("ProductInventoryView — matched intents per page", () => {
+  const t = dictionaryFor("en");
+  const noop = () => undefined;
+  const viewProps = {
+    running: false,
+    runError: null,
+    onRun: noop,
+    matching: false,
+    matchError: null,
+    onRunMatch: noop,
+  };
+
+  it("renders the conservative empty state when no run has been persisted", () => {
+    const loaded = { ok: true as const, data: { inventory: null, siteIntent: null, intentNames: {} } };
+    const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).toContain('data-testid="product-inventory-empty"');
+  });
+
+  it("shows each page's matched intents in a dedicated column", () => {
+    const loaded = {
+      ok: true as const,
+      data: { inventory: PRODUCT_INVENTORY, siteIntent: SITE_INTENT_RUN, intentNames: { intent_fridge_runtime: "Fridge runtime" } },
+    };
+    const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).toContain("Matched intents");
+    expect(html).toContain("Fridge runtime");
+    expect(html).toContain('data-testid="page-matched-intent-intent_fridge_runtime"');
+  });
+
+  it("summarizes unmatched intents as an optimization gap, not an error", () => {
+    const loaded = {
+      ok: true as const,
+      data: { inventory: PRODUCT_INVENTORY, siteIntent: SITE_INTENT_RUN, intentNames: {} },
+    };
+    const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).toContain('data-testid="unmatched-intents"');
+    expect(html).toContain("no matching page");
+    expect(html).toContain("1 search intent(s)");
+  });
+
+  it("renders no match column content before a match run exists", () => {
+    const loaded = { ok: true as const, data: { inventory: PRODUCT_INVENTORY, siteIntent: null, intentNames: {} } };
+    const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).not.toContain("unmatched-intents");
+    expect(html).toContain("Matched intents"); // header still present; cells em-dashed
+  });
+});
+

@@ -7,7 +7,7 @@ import { NotFoundError } from "@intentvisible/client";
 import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
-import type { ProductInventoryPayload } from "../../../../lib/plugin/types";
+import type { ProductInventoryPayload, SiteIntentRunPayload } from "../../../../lib/plugin/types";
 import { SKU_MAPPINGS } from "../../../../lib/plugin/demo-fixtures";
 import { BackLink } from "../components/back-link";
 import { BlindSpotFooter, SimulatedLabel } from "../components/red-lines";
@@ -19,18 +19,51 @@ import { usePluginPage } from "../use-plugin-page";
  * landing-page inventory above (POST/GET /v1/plugin/products/inventory —
  * discovered, classified, provenance-labeled), and the SKU ↔ intent
  * many-to-many mapping below (Phase I simulated, labeled as such).
+ *
+ * The site-intent match run (POST/GET /v1/plugin/site-intent) supplies
+ * the per-page "matched intents" indication: which Marketing Map search
+ * intents each inventory page serves — matched with evidence, or
+ * explicitly unmatched (an optimization gap, never a forced match).
  */
 
-function loadInventoryData(shopId: string): Promise<LoadResult<ProductInventoryPayload | null>> {
+interface ProductsData {
+  /** null = the API answered not_found — no run has been persisted yet. */
+  inventory: ProductInventoryPayload | null;
+  /** null = the API answered not_found — no match run yet. */
+  siteIntent: SiteIntentRunPayload | null;
+  /** intent_id → intent name from the current Marketing Map, when it exists. */
+  intentNames: Record<string, string>;
+}
+
+function loadInventoryData(shopId: string): Promise<LoadResult<ProductsData>> {
   return loadPlugin(async () => {
     try {
-      const read = await getPluginClient().productInventory(shopId);
-      return read.payload;
+      const [read, matchRead, mapRead] = await Promise.all([
+        getPluginClient().productInventory(shopId),
+        // Typed 404s mean "not produced yet" — empty states, not errors.
+        getPluginClient().siteIntent(shopId).catch((error: unknown) => {
+          if (error instanceof NotFoundError) {
+            return null;
+          }
+          throw error;
+        }),
+        getPluginClient().marketingMap(shopId).catch((error: unknown) => {
+          if (error instanceof NotFoundError) {
+            return null;
+          }
+          throw error;
+        }),
+      ]);
+      const intentNames: Record<string, string> = {};
+      for (const intent of mapRead === null ? [] : mapRead.payload.map.intents) {
+        intentNames[intent.intent_id] = intent.name;
+      }
+      return { inventory: read.payload, siteIntent: matchRead === null ? null : matchRead.payload.run, intentNames };
     } catch (error) {
-      // The API's typed 404 means "no run yet" — the conservative empty
-      // state, not an error panel. Anything else surfaces.
+      // The inventory read's typed 404 means "no run yet" — the conservative
+      // empty state, not an error panel. Anything else surfaces.
       if (error instanceof NotFoundError) {
-        return null;
+        return { inventory: null, siteIntent: null, intentNames: {} };
       }
       throw error;
     }
@@ -43,6 +76,8 @@ export default function ProductsPage() {
   const { binding, result, reload } = usePluginPage(loader);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+  const [matching, setMatching] = useState(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
 
   const run = useCallback(async () => {
     if (binding === null || running) {
@@ -60,13 +95,40 @@ export default function ProductsPage() {
     }
   }, [binding, running, reload, t]);
 
+  const runMatch = useCallback(async () => {
+    if (binding === null || matching) {
+      return;
+    }
+    setMatching(true);
+    setMatchError(null);
+    try {
+      await getPluginClient().runSiteIntentMatch(binding.shopId);
+      reload();
+    } catch (error) {
+      // A typed 409 (map or inventory missing) is a prerequisite gap —
+      // say what must run first.
+      setMatchError(error instanceof Error && error.message.length > 0 ? error.message : t.common.errorTitle);
+    } finally {
+      setMatching(false);
+    }
+  }, [binding, matching, reload, t]);
+
   return (
     <>
       <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.products.title}</h1>
       <p className="muted">{t.products.intro}</p>
 
-      <ProductInventoryView loaded={result} running={running} runError={runError} onRun={() => void run()} t={t} />
+      <ProductInventoryView
+        loaded={result}
+        running={running}
+        runError={runError}
+        onRun={() => void run()}
+        matching={matching}
+        matchError={matchError}
+        onRunMatch={() => void runMatch()}
+        t={t}
+      />
 
       <SimulatedLabel what={t.simLabels.skuMappings} />
       <table className="table" data-testid="sku-mapping-table">
