@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { ConnectorStubError, PrivateDataRoutingError, TregInvalidResponseError } from "../src/errors.js";
+import { ConnectorStubError, PrivateDataRoutingError, TregInvalidResponseError, TregRateLimitedError, TregUnavailableError } from "../src/errors.js";
 import { DeterministicNangoStub } from "../src/connectors/nango.js";
 import {
   DeterministicTregtoStub,
+  TregNativeSerpClient,
   assertNotMerchantPrivate,
   parseVolumeResponse,
+  parseSerpResponse,
 } from "../src/connectors/tregto.js";
 
 describe("Nango stub (merchant-private OAuth, nango.proxy())", () => {
@@ -220,5 +222,85 @@ describe("treg.to volume parser — live wire contract (verified 2026-11-29)", (
   it("rejects a body without output.rows as a typed invalid response", () => {
     // The legacy {items:[...]} shape the live API has never served.
     expect(() => parseVolumeResponse({ items: [] })).toThrow(TregInvalidResponseError);
+  });
+});
+
+describe("TregNativeSerpClient (competitor identification, treg-native tool)", () => {
+  const TOOL_URL = "https://treg.to/call/treg.native.serp.discovered.from.catalog";
+
+  function client(
+    respond: () => Response | Promise<Response>,
+  ): { client: TregNativeSerpClient; calls: Array<{ url: string; headers: Record<string, string>; body: string }> } {
+    const calls: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+    return {
+      calls,
+      client: new TregNativeSerpClient("treg_test_token", TOOL_URL, parseSerpResponse, async (url, init) => {
+        calls.push({ url, headers: init.headers, body: init.body });
+        return await respond();
+      }),
+    };
+  }
+
+  it("posts to the discovered tool URL with the X-Treg-Token header (never Bearer)", async () => {
+    const { calls, client: c } = client(() => new Response(JSON.stringify({ items: [] }), { status: 200 }));
+    await c.fetchSerp({ keywords: ["portable power station"] });
+    expect(calls[0]?.url).toBe(TOOL_URL);
+    // X-Treg-Token bills the prepaid balance; Bearer 402s (verified live 2026-11-29).
+    expect(calls[0]?.headers["x-treg-token"]).toBe("treg_test_token");
+    expect(calls[0]?.headers.authorization).toBeUndefined();
+    expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({ keywords: ["portable power station"] });
+  });
+
+  it("parses a well-formed SERP body through the injected parser", async () => {
+    const { client: c } = client(() =>
+      new Response(
+        JSON.stringify({
+          items: [
+            { keyword: "k", results: [{ position: 1, title: "Rival", url: "https://rival.example/", snippet: null }] },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const response = await c.fetchSerp({ keywords: ["k"] });
+    expect(response.items[0]?.results[0]?.url).toBe("https://rival.example/");
+  });
+
+  it("classifies relay failures as typed treg errors", async () => {
+    const unreachable = client(() => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(unreachable.client.fetchSerp({ keywords: ["k"] })).rejects.toThrow(TregUnavailableError);
+
+    const rateLimited = client(() => new Response("too many", { status: 429 }));
+    await expect(rateLimited.client.fetchSerp({ keywords: ["k"] })).rejects.toThrow(TregRateLimitedError);
+
+    const serverError = client(() => new Response("boom", { status: 502 }));
+    await expect(serverError.client.fetchSerp({ keywords: ["k"] })).rejects.toThrow(TregUnavailableError);
+
+    const nonJson = client(() => new Response("<html>gateway</html>", { status: 200 }));
+    await expect(nonJson.client.fetchSerp({ keywords: ["k"] })).rejects.toThrow(TregInvalidResponseError);
+  });
+
+  it("keeps the public-intel boundary: only keywords reach the relay body", async () => {
+    const { calls, client: c } = client(() => new Response(JSON.stringify({ items: [] }), { status: 200 }));
+    // A caller smuggling merchant tenancy into the call object cannot get
+    // it onto the wire: fetchSerp forwards ONLY the keyword list, so the
+    // shop_id marker is dropped before any fetch happens.
+    const smuggled = { keywords: ["portable power station"], shop_id: "shop_demo" } as unknown as {
+      keywords: string[];
+    };
+    await c.fetchSerp(smuggled);
+    expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({ keywords: ["portable power station"] });
+    expect(calls[0]?.body).not.toContain("shop_id");
+    // The structural check still rejects tenancy-marker keys directly.
+    expect(() => assertNotMerchantPrivate({ keywords: [], shop_id: "shop_demo" })).toThrow(
+      PrivateDataRoutingError,
+    );
+  });
+
+  it("refuses construction without a token or a catalog-discovered tool URL", () => {
+    expect(() => new TregNativeSerpClient("", TOOL_URL, parseSerpResponse)).toThrow(ConnectorStubError);
+    expect(() => new TregNativeSerpClient("treg_test_token", "", parseSerpResponse)).toThrow(ConnectorStubError);
   });
 });

@@ -13,9 +13,27 @@ import type { AnalyzeQueue } from "../../queue.js";
 
 import {
   buildBrandKbLlmRequest,
+  buildCompetitorCandidatesRequest,
   kbFailureFromLlmError,
   kbMarkdownFromModelOutput,
 } from "./generate.js";
+import {
+  applyCompetitorSiteExtraction,
+  competitorsFromSerp,
+  insertCompetitorsSection,
+  parseMerchantCompetitors,
+  parseSimulatedCandidates,
+  renderCompetitorsSection,
+  type CompetitorRecord,
+  type CompetitorResearchOptions,
+  type CompetitorSerpClient,
+  type CompetitorSiteExtraction,
+} from "./competitors.js";
+import {
+  TregInvalidResponseError,
+  TregRateLimitedError,
+  TregUnavailableError,
+} from "@intentvisible/plugin-logic";
 import type { KnowledgeFileStore } from "./knowledge-file-store.js";
 import {
   type BrandKnowledgeStore,
@@ -44,6 +62,13 @@ export interface BrandKnowledgePipelineDeps {
   /** The robots-aware bounded crawler (url-extractor). */
   extractor: UrlExtractor;
   llmAdapter: LlmAdapter;
+  /**
+   * treg-native SERP transport for SERP-based competitor identification —
+   * mounted only when the token and the live-discovered tool id exist.
+   * Optional: without it the SERP source is skipped and the Competitors
+   * section is built from the other sources (never fabricated).
+   */
+  competitorSerpClient?: CompetitorSerpClient;
   queue: AnalyzeQueue;
   clock: Clock;
   log?: (event: string) => void;
@@ -55,6 +80,7 @@ export class BrandKnowledgePipeline {
   private readonly fileStore: KnowledgeFileStore;
   private readonly extractor: UrlExtractor;
   private readonly llmAdapter: LlmAdapter;
+  private readonly competitorSerpClient: CompetitorSerpClient | null;
   private readonly queue: AnalyzeQueue;
   private readonly clock: Clock;
   private readonly log: (event: string) => void;
@@ -65,6 +91,7 @@ export class BrandKnowledgePipeline {
     this.fileStore = deps.fileStore;
     this.extractor = deps.extractor;
     this.llmAdapter = deps.llmAdapter;
+    this.competitorSerpClient = deps.competitorSerpClient ?? null;
     this.queue = deps.queue;
     this.clock = deps.clock;
     this.log = deps.log ?? ((_event: string) => {});
@@ -75,7 +102,10 @@ export class BrandKnowledgePipeline {
    * queue — returns immediately, like the analyze endpoints. Rejects
    * with a conflict while a job still holds the shop's write path.
    */
-  async generate(shop: BrandKnowledgeShop): Promise<BrandKnowledgeJobRecord> {
+  async generate(
+    shop: BrandKnowledgeShop,
+    competitors?: CompetitorResearchOptions,
+  ): Promise<BrandKnowledgeJobRecord> {
     await this.assertNoActiveJob(shop.shopId, "generation");
     const now = this.clock.isoNow();
     const job: BrandKnowledgeJobRecord = {
@@ -88,7 +118,7 @@ export class BrandKnowledgePipeline {
       updated_at: now,
     };
     await this.jobStore.save(job);
-    this.queue.enqueue(() => this.run(job, shop));
+    this.queue.enqueue(() => this.run(job, shop, competitors));
     return job;
   }
 
@@ -153,9 +183,13 @@ export class BrandKnowledgePipeline {
     return this.contentFrom(entry, markdown);
   }
 
-  private async run(job: BrandKnowledgeJobRecord, shop: BrandKnowledgeShop): Promise<void> {
+  private async run(
+    job: BrandKnowledgeJobRecord,
+    shop: BrandKnowledgeShop,
+    competitors?: CompetitorResearchOptions,
+  ): Promise<void> {
     try {
-      await this.execute(job, shop);
+      await this.execute(job, shop, competitors);
     } catch (error) {
       // Backstop: the typed failures above cover the crawler and the
       // adapter; anything else is an internal bug and must still
@@ -165,7 +199,11 @@ export class BrandKnowledgePipeline {
     }
   }
 
-  private async execute(job: BrandKnowledgeJobRecord, shop: BrandKnowledgeShop): Promise<void> {
+  private async execute(
+    job: BrandKnowledgeJobRecord,
+    shop: BrandKnowledgeShop,
+    competitors?: CompetitorResearchOptions,
+  ): Promise<void> {
     // ── Fetch (+ extract inside the extractor facade) ──
     await this.transition(job, "fetching");
     const extraction = await this.extractor.analyzeUrl(shop.siteUrl, "brand");
@@ -214,6 +252,10 @@ export class BrandKnowledgePipeline {
       throw error;
     }
 
+    // ── Competitor research (additive, never blocks the main flow) ──
+    const competitorRecords = await this.researchCompetitors(shop, extraction, competitors);
+    markdown = insertCompetitorsSection(markdown, renderCompetitorsSection(competitorRecords));
+
     // ── Persist: file through the evidence driver, row through Drizzle ──
     const stored = await this.fileStore.save(markdown, shop.siteUrl);
     const entry: BrandKnowledgeEntry = {
@@ -230,6 +272,116 @@ export class BrandKnowledgePipeline {
 
     this.log(`brand knowledge generated for ${shop.shopId}: version ${entry.version}`);
     await this.transition(job, "complete");
+  }
+
+  /**
+   * Competitor identification + page research. Nothing here can fail the
+   * KB job: a treg relay error, an inference-LLM error, or a competitor
+   * robots denial each degrades gracefully (logged and skipped / recorded
+   * unavailable) — only the main crawl's failure is terminal.
+   */
+  private async researchCompetitors(
+    shop: BrandKnowledgeShop,
+    extraction: Awaited<ReturnType<UrlExtractor["analyzeUrl"]>>,
+    options: CompetitorResearchOptions | undefined,
+  ): Promise<CompetitorRecord[]> {
+    if (options === undefined) {
+      return [];
+    }
+    const records: CompetitorRecord[] = [];
+
+    // (a) Merchant-provided — identity is the merchant's own word.
+    records.push(...parseMerchantCompetitors(options.merchant_provided ?? []));
+
+    // (c) SERP evidence — who ranks for the core keywords today. Typed
+    // treg failures are logged and skipped: a relay outage never blocks
+    // the KB and never fabricates candidates.
+    const serpKeywords = options.serp_keywords ?? [];
+    if (serpKeywords.length > 0) {
+      if (!this.competitorSerpClient) {
+        this.log(`competitor SERP identification skipped for ${shop.shopId}: no treg-native SERP client configured`);
+      } else {
+        try {
+          const serp = await this.competitorSerpClient.fetchSerp({ keywords: [...serpKeywords] });
+          records.push(...competitorsFromSerp(serp, shop.siteUrl));
+        } catch (error) {
+          if (
+            error instanceof TregUnavailableError ||
+            error instanceof TregInvalidResponseError ||
+            error instanceof TregRateLimitedError
+          ) {
+            this.log(`competitor SERP identification skipped for ${shop.shopId}: ${error.message}`);
+          } else {
+            throw error;
+          }
+        }
+      }
+    }
+
+    // (b) Model-inferred candidates — labeled llm_simulated downstream.
+    // An inference failure degrades to fewer candidates, never a failure.
+    if (options.infer_candidates === true && extraction.ok) {
+      try {
+        const response = await this.llmAdapter.complete(
+          buildCompetitorCandidatesRequest({
+            siteUrl: shop.siteUrl,
+            positioningEvidence: [
+              extraction.brand?.description ?? "",
+              extraction.product?.description ?? "",
+            ]
+              .filter((part) => part.length > 0)
+              .join("\n"),
+          }),
+        );
+        records.push(...parseSimulatedCandidates(response.text));
+      } catch (error) {
+        if (isLlmError(error)) {
+          this.log(`competitor candidate inference skipped for ${shop.shopId}: ${error.message}`);
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    // Page research for confirmed domains (merchant-provided and SERP-
+    // derived). llm_simulated candidates are not crawled — a model's guess
+    // is not a research target until a human or SERP confirms it.
+    for (const record of records) {
+      if (record.domain === null || record.provenance === "llm_simulated") {
+        continue;
+      }
+      const outcome = await this.extractor.analyzeUrl(`https://${record.domain}`, "product");
+      const index = records.indexOf(record);
+      records[index] = applyCompetitorSiteExtraction(record, this.toCompetitorExtraction(outcome));
+    }
+    return records;
+  }
+
+  /** Reduces the crawler's outcome to the fields a competitor profile cites. */
+  private toCompetitorExtraction(
+    outcome: Awaited<ReturnType<UrlExtractor["analyzeUrl"]>>,
+  ): CompetitorSiteExtraction {
+    if (!outcome.ok) {
+      return { ok: false, reason: outcome.reason, detail: outcome.detail };
+    }
+    const snapshot = outcome.snapshots[0] ?? null;
+    return {
+      ok: true,
+      brand: outcome.brand
+        ? {
+            name: outcome.brand.name,
+            description: outcome.brand.description,
+            domain: outcome.brand.domain,
+          }
+        : null,
+      product: outcome.product
+        ? {
+            name: outcome.product.name,
+            price: outcome.product.price ?? null,
+          }
+        : null,
+      snapshot: snapshot ? { url: snapshot.url, storage_ref: snapshot.storage_ref } : null,
+    };
   }
 
   private async transition(

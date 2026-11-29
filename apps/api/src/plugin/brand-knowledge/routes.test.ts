@@ -31,6 +31,9 @@ import { BrandKnowledgePipeline } from "./pipeline.js";
 import { DrizzleBrandKnowledgeStore, MemoryBrandKnowledgeJobStore } from "./store.js";
 import { KnowledgeFileStore } from "./knowledge-file-store.js";
 import { registerBrandKnowledgeRoutes, type BrandKnowledgeDeps } from "./routes.js";
+import type { CompetitorSerpClient } from "./competitors.js";
+import { COMPETITOR_CANDIDATES_SYSTEM_PROMPT } from "./generate.js";
+import { TregUnavailableError, type OrganicSerpResponse } from "@intentvisible/plugin-logic";
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -76,6 +79,69 @@ const FAKE_KB_MARKDOWN = [
 ].join("\n");
 
 /**
+ * The KB without competitor inputs ends with the pipeline-rendered
+ * Competitors section stating the absence — never a fabricated record.
+ */
+const COMPETITORS_NONE_RECORDED = "\n\n## Competitors\n\nnone recorded.\n";
+const EXPECTED_KB_WITHOUT_COMPETITORS = `${FAKE_KB_MARKDOWN}${COMPETITORS_NONE_RECORDED}`;
+
+/** The JuiceJack competitor fixture: same JSON-LD shape as the stage-a site. */
+const COMPETITOR_URL = "https://juicejack.example/";
+
+function competitorHomepageHtml(name: string, productName: string, price: number): string {
+  const org = JSON.stringify({ "@type": "Organization", name, description: `${name} sells ${productName} for campers.` });
+  const product = JSON.stringify({
+    "@type": "Product",
+    name: productName,
+    description: `The ${productName} is a portable power station.`,
+    brand: { "@type": "Brand", name },
+    offers: [{ "@type": "Offer", name: productName, price, priceCurrency: "USD" }],
+  });
+  return `<!doctype html>
+<html><head>
+<title>${name}</title>
+<script type="application/ld+json">
+{"@graph":[${org},${product}]}
+</script>
+</head>
+<body><main><h1>${name}</h1><p>Portable power stations.</p></main></body></html>`;
+}
+
+/** SERP rows identifying who ranks for the store's core keywords. */
+function serpWithRival(): OrganicSerpResponse {
+  return {
+    items: [
+      {
+        keyword: "portable power station",
+        results: [
+          { position: 1, title: "VoltYet", url: "https://voltyet.example/", snippet: null },
+          { position: 2, title: "RivalRay", url: "https://rivalray.example/", snippet: null },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Fake SERP client: records every call; an optional error is thrown before
+ * any response — simulates relay failures without a network.
+ */
+class FakeCompetitorSerp implements CompetitorSerpClient {
+  readonly calls: Array<{ keywords: string[] }> = [];
+  constructor(
+    private readonly response: OrganicSerpResponse = { items: [] },
+    private readonly error: Error | null = null,
+  ) {}
+  async fetchSerp(request: { keywords: string[] }): Promise<OrganicSerpResponse> {
+    this.calls.push({ keywords: [...request.keywords] });
+    if (this.error) {
+      throw this.error;
+    }
+    return this.response;
+  }
+}
+
+/**
  * Scripted LLM double: records every request, returns the fixed KB.
  * Optional failure script for the typed-failure tests.
  */
@@ -112,10 +178,17 @@ class FakeKbAdapter implements LlmAdapter {
 }
 
 /** Serves the fixture site (plus robots.txt) from memory — no network. */
-function fixtureFetch(pages: ReadonlyMap<string, string>, robots: string): FetchLike {
+function fixtureFetch(
+  pages: ReadonlyMap<string, string>,
+  robots: string,
+  robotsFor?: (url: string) => string,
+): FetchLike {
   return async (url) => {
     if (typeof url === "string" && url.endsWith("/robots.txt")) {
-      return new Response(robots, { status: 200, headers: { "content-type": "text/plain" } });
+      return new Response(robotsFor ? robotsFor(url) : robots, {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      });
     }
     const html = pages.get(String(url));
     if (html === undefined) {
@@ -129,6 +202,10 @@ async function makeApp(options?: {
   robots?: string;
   pages?: ReadonlyMap<string, string>;
   adapter?: FakeKbAdapter;
+  /** Per-URL robots.txt — competitor-denial tests deny only the rival host. */
+  robotsFor?: (url: string) => string;
+  /** Mounted as the pipeline's SERP client; omitted → SERP source skipped. */
+  serp?: CompetitorSerpClient;
 }): Promise<{
   app: FastifyInstance;
   queue: InProcessQueue;
@@ -159,8 +236,12 @@ async function makeApp(options?: {
     kbStore: new DrizzleBrandKnowledgeStore(pluginDb),
     jobStore: new MemoryBrandKnowledgeJobStore(),
     fileStore,
-    extractor: new UrlExtractor({}, { clock, fetchImpl: fixtureFetch(pages, robots), snapshotStore }),
+    extractor: new UrlExtractor(
+      {},
+      { clock, fetchImpl: fixtureFetch(pages, robots, options?.robotsFor), snapshotStore },
+    ),
     llmAdapter: adapter,
+    ...(options?.serp ? { competitorSerpClient: options.serp } : {}),
     queue,
     clock,
   });
@@ -208,9 +289,10 @@ describe("POST /generate + GET", () => {
     expect(body.kb.provenance).toBe("generated_from_site");
     expect(body.kb.version).toBe(1);
     expect(body.kb.source).toBe(SITE_URL);
-    expect(body.kb.char_count).toBe(FAKE_KB_MARKDOWN.length);
+    // No competitor inputs → the rendered section states the absence.
+    expect(body.kb.char_count).toBe(EXPECTED_KB_WITHOUT_COMPETITORS.length);
     expect(body.kb.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    expect(body.markdown).toBe(FAKE_KB_MARKDOWN);
+    expect(body.markdown).toBe(EXPECTED_KB_WITHOUT_COMPETITORS);
     expect(body.job.job_id).toBe(jobId);
     expect(body.job.status).toBe("complete");
     expect(body.job.error).toBeNull();
@@ -289,6 +371,145 @@ describe("POST /generate + GET", () => {
 
     const body = (await app.inject({ method: "GET", url: `/v1/plugin/brand-knowledge?shop_id=${SHOP}` })).json();
     expect(body.job.error.reason).toBe("llm_invalid_output");
+  });
+});
+
+// ── Competitor analysis (site-research 竞品分析) ─────────────────────────────
+
+describe("competitor analysis in generation", () => {
+  it("renders labeled, evidence-cited records from merchant, SERP, and crawl sources", async () => {
+    const pages = fixtureSitePages();
+    pages.set(COMPETITOR_URL, competitorHomepageHtml("JuiceJack Co", "JuiceJack 300", 249));
+    pages.set("https://rivalray.example/", competitorHomepageHtml("RivalRay", "RivalRay 700", 399));
+    const serp = new FakeCompetitorSerp(serpWithRival());
+    const { app, queue } = await makeApp({ pages, serp });
+
+    const started = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/brand-knowledge/generate",
+      payload: {
+        shop_id: SHOP,
+        competitors: {
+          merchant_provided: ["JuiceJack (juicejack.example)"],
+          serp_keywords: ["portable power station"],
+        },
+      },
+    });
+    expect(started.statusCode).toBe(202);
+    await queue.drain();
+
+    const body = (await app.inject({ method: "GET", url: `/v1/plugin/brand-knowledge?shop_id=${SHOP}` })).json();
+    expect(body.status).toBe("ready");
+    expect(serp.calls).toEqual([{ keywords: ["portable power station"] }]);
+
+    const markdown: string = body.markdown;
+    expect(markdown).toContain("## Competitors");
+    // Merchant record: the crawled profile fills evidence-backed fields,
+    // and the provenance chain keeps both the merchant source and the crawl.
+    expect(markdown).toContain("**JuiceJack Co (juicejack.example)**");
+    expect(markdown).toContain("Provenance: merchant_provided — merchant-provided (KB upload/edit)");
+    expect(markdown).toContain("Price range: 249 USD");
+    expect(markdown).toContain("Key products: JuiceJack 300");
+    expect(markdown).toContain("Evidence: merchant-provided (KB upload/edit); crawl of https://juicejack.example/ (snapshot ");
+    // SERP record: the ranking row is cited, the studied store's own
+    // domain is excluded, and the crawl identifies the brand behind it.
+    expect(markdown).toContain("**RivalRay (rivalray.example)**");
+    expect(markdown).toContain("Provenance: research_derived — researched from public pages / SERP");
+    expect(markdown).toContain('organic SERP for "portable power station" (position 2)');
+  });
+
+  it("marks model-inferred candidates as simulated and never crawls them", async () => {
+    const adapter = new FakeKbAdapter((request) =>
+      request.system === COMPETITOR_CANDIDATES_SYSTEM_PROMPT
+        ? { text: "- VoltRival | voltrival.example | same portable power category", model: "fake" }
+        : { text: FAKE_KB_MARKDOWN, model: "fake-kb-model" },
+    );
+    const { app, queue, adapter: recorded } = await makeApp({ adapter });
+
+    const started = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/brand-knowledge/generate",
+      payload: { shop_id: SHOP, competitors: { infer_candidates: true } },
+    });
+    expect(started.statusCode).toBe(202);
+    await queue.drain();
+
+    // Two LLM calls: the KB, then the candidate inference.
+    expect(recorded.requests).toHaveLength(2);
+    expect(recorded.requests[1]!.user).toContain(`Store researched: ${SITE_URL}`);
+
+    const body = (await app.inject({ method: "GET", url: `/v1/plugin/brand-knowledge?shop_id=${SHOP}` })).json();
+    expect(body.job.status).toBe("complete");
+    const markdown: string = body.markdown;
+    expect(markdown).toContain("**VoltRival (voltrival.example)**");
+    expect(markdown).toContain("SIMULATED: model-inferred candidate, no crawled evidence");
+  });
+
+  it("records unavailable for a robots-denied competitor site and still completes the KB", async () => {
+    const pages = fixtureSitePages();
+    pages.set(COMPETITOR_URL, competitorHomepageHtml("JuiceJack Co", "JuiceJack 300", 249));
+    const { app, queue } = await makeApp({
+      pages,
+      robotsFor: (url) =>
+        url.startsWith("https://juicejack.example")
+          ? "User-agent: *\nDisallow: /\n"
+          : "User-agent: *\nAllow: /\n",
+    });
+
+    await app.inject({
+      method: "POST",
+      url: "/v1/plugin/brand-knowledge/generate",
+      payload: { shop_id: SHOP, competitors: { merchant_provided: ["JuiceJack (juicejack.example)"] } },
+    });
+    await queue.drain();
+
+    const body = (await app.inject({ method: "GET", url: `/v1/plugin/brand-knowledge?shop_id=${SHOP}` })).json();
+    // The main flow is not blocked by a denied competitor site.
+    expect(body.status).toBe("ready");
+    expect(body.job.status).toBe("complete");
+    expect(body.job.error).toBeNull();
+    const markdown: string = body.markdown;
+    expect(markdown).toContain("unavailable: fetch_robots_disallowed");
+    // No profile content was invented for the denied site.
+    expect(markdown).not.toContain("JuiceJack Co");
+    expect(markdown).not.toContain("Price range: 249 USD");
+  });
+
+  it("skips the SERP source on a typed treg failure — the KB still completes", async () => {
+    const serp = new FakeCompetitorSerp({ items: [] }, new TregUnavailableError("treg.to unreachable at catalog"));
+    const { app, queue } = await makeApp({ serp });
+
+    await app.inject({
+      method: "POST",
+      url: "/v1/plugin/brand-knowledge/generate",
+      payload: {
+        shop_id: SHOP,
+        competitors: {
+          merchant_provided: ["Solo Squeeze"],
+          serp_keywords: ["portable power station"],
+        },
+      },
+    });
+    await queue.drain();
+
+    const body = (await app.inject({ method: "GET", url: `/v1/plugin/brand-knowledge?shop_id=${SHOP}` })).json();
+    expect(body.job.status).toBe("complete");
+    const markdown: string = body.markdown;
+    expect(markdown).toContain("**Solo Squeeze**");
+    expect(markdown).toContain("Provenance: merchant_provided");
+    // No SERP-derived record was fabricated after the relay failure.
+    expect(markdown).not.toContain("organic SERP for");
+  });
+
+  it("rejects an invalid competitors block with a typed 400", async () => {
+    const { app } = await makeApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/brand-knowledge/generate",
+      payload: { shop_id: SHOP, competitors: { merchant_provided: "JuiceJack" } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.reason).toBe("invalid_request");
   });
 });
 

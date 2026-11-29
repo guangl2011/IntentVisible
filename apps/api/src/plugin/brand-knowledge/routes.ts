@@ -47,6 +47,20 @@ const ShopIdSchema = z.string().min(1);
 
 const GenerateBodySchema = z.strictObject({
   shop_id: ShopIdSchema,
+  /**
+   * Optional competitor-analysis inputs (site-research 竞品分析): merchant-
+   * listed competitors, core keywords for SERP identification, and the
+   * model-inference opt-in. The rendered Competitors section labels each
+   * record's provenance — merchant_provided / research_derived /
+   * llm_simulated — and never invents a record the inputs do not support.
+   */
+  competitors: z
+    .strictObject({
+      merchant_provided: z.array(z.string().min(1).max(256)).max(50).optional(),
+      serp_keywords: z.array(z.string().min(1).max(128)).max(100).optional(),
+      infer_candidates: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 /**
@@ -136,10 +150,13 @@ export function registerBrandKnowledgeRoutes(app: FastifyInstance, deps: BrandKn
       return fail(reply, 404, "not_found", `unknown shop id ${body.data.shop_id}`);
     }
     try {
-      const job = await deps.pipeline.generate({
-        shopId: shop.shopId,
-        siteUrl: siteUrlFor(shop.shopDomain),
-      });
+      const job = await deps.pipeline.generate(
+        {
+          shopId: shop.shopId,
+          siteUrl: siteUrlFor(shop.shopDomain),
+        },
+        body.data.competitors,
+      );
       return await reply.code(202).send({ job_id: job.job_id, shop_id: shop.shopId, status: job.status });
     } catch (error) {
       if (error instanceof BrandKnowledgeConflictError) {
