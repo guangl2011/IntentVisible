@@ -148,4 +148,42 @@ export {
   migrateV1Graph,
   type MarketingMapGraph,
 } from "./plugin/marketing-map/graph.js";
+export {
+  SiteIntentPipeline,
+  type InventoryRunReader,
+  type MarketingMapEntryReader,
+  type SiteIntentPipelineDeps,
+} from "./plugin/site-intent/pipeline.js";
+export {
+  DrizzleSiteIntentStore,
+  type SiteIntentStore,
+} from "./plugin/site-intent/store.js";
+export {
+  registerSiteIntentRoutes,
+  type SiteIntentDeps,
+} from "./plugin/site-intent/routes.js";
+export {
+  INTENT_MATCH_STATUSES,
+  SITE_INTENT_MODES,
+  SITE_INTENT_PROVENANCE,
+  type IntentMatchRecord,
+  type MatchEvidence,
+  type MatchRationale,
+  type PageMatch,
+  type SiteIntentErrorBody,
+  type SiteIntentErrorReason,
+  type SiteIntentMatchInput,
+  type SiteIntentMatchRun,
+} from "./plugin/site-intent/types.js";
+export {
+  MATCH_THRESHOLD,
+  matchIntentsToPages,
+  tokenize,
+  type IntentContext,
+} from "./plugin/site-intent/matcher.js";
+export {
+  buildMatchLlmRequest,
+  llmAssistedRecords,
+  type LlmAssistFailure,
+} from "./plugin/site-intent/llm-assist.js";
 

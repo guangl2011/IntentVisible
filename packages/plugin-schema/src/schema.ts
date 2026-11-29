@@ -390,6 +390,43 @@ export const productInventoryRuns = sqliteTable(
 );
 
 /**
+ * Site-intent match runs (site-research v2): one row per materially new
+ * intent↔page match run, highest version wins — the same current-per-shop
+ * convention as the marketing map and product inventory. Each run pins
+ * the exact Marketing Map row and product inventory run it matched, so a
+ * re-run over unchanged inputs short-circuits idempotently. The payload
+ * is the validated per-intent match JSON: every intent either carries
+ * ranked landing pages with evidence rationales, or is explicitly
+ * `unmatched` — a real optimization gap, never an error and never a
+ * forced match. Provenance is always `generated` (SITE_INTENT_PROVENANCES).
+ */
+export const siteIntentMatches = sqliteTable(
+  "site_intent_matches",
+  {
+    /** `sim_<uuid>` — stable id the API reads echo. */
+    id: text("id").primaryKey(),
+    shopId: text("shop_id").notNull(),
+    /** Monotonic per shop — every materially new run advances it. */
+    version: integer("version").notNull(),
+    /** The Marketing Map row this run matched from. */
+    mapId: text("map_id").notNull(),
+    mapVersion: integer("map_version").notNull(),
+    /** The product inventory run whose pages were matched. */
+    inventoryRunId: text("inventory_run_id").notNull(),
+    inventoryVersion: integer("inventory_version").notNull(),
+    /** SITE_INTENT_PROVENANCES — the label every response echoes. */
+    provenance: text("provenance").notNull(),
+    /** Validated match-result JSON — the per-intent records. */
+    payload: text("payload").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("site_intent_matches_shop_version_uq").on(table.shopId, table.version),
+    index("site_intent_matches_shop_idx").on(table.shopId),
+  ],
+);
+
+/**
  * Intent Match affiliate visits (scope ④): external traffic the match
  * engine brought, linked to orders through the shared tracking-code
  * system (§2.5 Affiliate Visit → Commission).
