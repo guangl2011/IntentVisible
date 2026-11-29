@@ -1,24 +1,74 @@
 ---
 name: site-research
 description: >
-  Robots-aware site research for a merchant storefront and Brand Knowledge
-  base management through the IntentVisible plugin API: permission-gated
-  bounded crawl, evidence-cited profile extraction, and a single
-  knowledge-base Markdown file (generated from the site or uploaded by the
-  merchant) that downstream generation (Marketing Map, intents) consumes.
-  V2 adds a search-demand layer — keyword search volume, CPC, competition,
-  and live organic SERP measured through DataForSEO via treg.to — and the
-  PSI framework methodology (Persona, Scenario, Intent) with measured,
-  citable priority scoring.
+  Researches a merchant's public storefront and produces a single Brand
+  Knowledge Base Markdown file (or accepts a merchant-uploaded one) through
+  permission-gated crawl, evidence-cited extraction, search-demand
+  enrichment, and PSI (Persona, Scenario, Intent) modeling. Use when an
+  agent needs a versioned, evidence-backed knowledge base and intent
+  research for an e-commerce site.
 ---
 
 # Site Research — Brand Knowledge Base
 
-Distilled from the url-extractor package (robots-aware fetcher, snapshots,
-evidence-cited profile extraction) and Pipeline v2 Stage A (crawl plan →
-profiles → modeling). This skill is the procedure an agent follows; the
-API endpoints are the tool surface. Never call the crawl or LLM yourself —
-the API owns them.
+A portable, agent-agnostic procedure for site research. This skill follows
+the Anthropic Agent Skills convention (this file is `SKILL.md` with YAML
+frontmatter `name` + `description`, followed by the markdown body) and is
+usable by any agent, including Claude: copy or mount the folder
+(`docs/skills/site-research/`) as-is. Nothing is repo-bound — the only
+dependencies are the HTTP endpoints below and the treg.to relay they call.
+No other HTTP services are required.
+
+The methodology is distilled from a robots-aware fetcher (snapshots,
+evidence-cited profile extraction) and a staged research pipeline (crawl
+plan → profiles → modeling). This skill is the procedure an agent follows;
+the API endpoints are the tool surface. Never call the crawl or LLM
+yourself — the API owns them.
+
+## Using this skill from any agent (incl. Claude)
+
+- **Portable as a folder.** `SKILL.md` at `docs/skills/site-research/` is
+  the whole skill; the referenced framework file travels with it under
+  `docs/skills/references/`. No build step, no repo tooling required.
+- **HTTP dependencies (all called over plain HTTP, no SDKs):**
+  1. The plugin API base `/v1/plugin/brand-knowledge` (+
+     `/v1/plugin/research/keywords/enrich`) — list in the Tool surface
+     section below.
+  2. `https://treg.to/call/dataforseo.*` — only ever called by the
+     enrichment route on your behalf, never by you directly.
+- **Nothing is repo-bound.** The skill assumes only that the endpoints are
+  reachable and authenticated as their own docs describe; it never assumes
+  the reader is a particular orchestrator, runtime, or codebase.
+
+## Platform scope
+
+Current coverage: **Shopify storefronts (DTC and B2B)**. The method is
+being extended to **BigCommerce, WooCommerce, WordPress, and Shopline**;
+until that lands, everything below works on Shopify sites and the
+crawl/classification heuristics are platform-sensitive.
+
+**Platform detection (evidence, never assumption).** Before running
+URL-pattern-based steps, detect the platform from fetched HTML and record
+the result as evidence (with the marker you observed):
+
+| Platform | Detection evidence |
+|---|---|
+| Shopify | `X-ShopId` / Shopify theme markers, `/products/` + `/collections/` paths, `cdn.shopify.com` assets |
+| BigCommerce | Stencil/BigCommerce markers, `/products/` paths |
+| WooCommerce / WordPress | `wp-content`/`woocommerce` markers, `/product/` paths |
+| Shopline | its own platform markers |
+
+**Rule: URL-pattern heuristics are platform-specific evidence, not
+universal truths.** An agent must confirm the platform from the evidence
+table above before trusting `/products/`-style paths to mean a product
+catalog. On an unknown platform, fall back to schema.org markup
+(`Product`, `Organization`) and crawl evidence instead of URL patterns.
+
+**What is platform-agnostic already:** the enrichment step (DataForSEO
+via treg.to) and the knowledge-base generation steps operate on keyword
+lists and extracted content, not on platform URL conventions — they need
+no change per platform. Only the crawl and classification heuristics
+(URL patterns, catalog path assumptions) are platform-sensitive.
 
 V2 normative methodology reference:
 [docs/skills/references/psi-framework.md](../references/psi-framework.md)
@@ -170,8 +220,7 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
    then `POST /generate`.
 5. **Use the KB downstream.** For Marketing Map, intent generation, or any
    other consumer, read the KB through
-   `GET /v1/plugin/brand-knowledge?shop_id=...` (or the pipeline's
-   `readContent(shopId)` seam in API code). Treat it as the merchant
+   `GET /v1/plugin/brand-knowledge?shop_id=...`. Treat it as the merchant
    context of record and carry its `provenance` label into anything you
    produce from it.
 6. **Enrich with search demand (v2).** With the KB ready, harvest the
