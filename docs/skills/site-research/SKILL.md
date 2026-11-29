@@ -6,6 +6,10 @@ description: >
   bounded crawl, evidence-cited profile extraction, and a single
   knowledge-base Markdown file (generated from the site or uploaded by the
   merchant) that downstream generation (Marketing Map, intents) consumes.
+  V2 adds a search-demand layer — keyword search volume, CPC, competition,
+  and live organic SERP measured through DataForSEO via treg.to — and the
+  PSI framework methodology (Persona, Scenario, Intent) with measured,
+  citable priority scoring.
 ---
 
 # Site Research — Brand Knowledge Base
@@ -15,6 +19,13 @@ evidence-cited profile extraction) and Pipeline v2 Stage A (crawl plan →
 profiles → modeling). This skill is the procedure an agent follows; the
 API endpoints are the tool surface. Never call the crawl or LLM yourself —
 the API owns them.
+
+V2 normative methodology reference:
+[docs/skills/references/psi-framework.md](../references/psi-framework.md)
+— the PSI Framework (Standardized Persona, Scenario & Intent Research &
+Audit Skill for GEO/AEO & Market Intelligence), copied verbatim. Where
+this document and the reference disagree on methodology detail, the
+reference is normative for PSI modeling and scoring.
 
 ## Tool surface (IntentVisible plugin API)
 
@@ -61,6 +72,65 @@ the site-researched one (version advances, provenance flips to
 Reset: removes every KB version and job history so the next `generate`
 starts from version 1. Returns `{"shop_id","deleted":true,"versions_removed":N}`.
 
+### POST /v1/plugin/research/keywords/enrich
+
+Request: `{"shop_id", "keywords": ["...", ...], "source": "direct | brand_knowledge", "location_code"?, "language_code"?}` →
+`201`:
+
+```json
+{
+  "run_id": "kenr_...",
+  "shop_id": "...",
+  "version": 1,
+  "source": "direct",
+  "keyword_count": 2,
+  "provenance": "dataforseo_measured",
+  "created_at": "...",
+  "keywords": [
+    {
+      "keyword": "portable power station",
+      "status": "measured",
+      "volume": {"search_volume": 74000, "cpc": 0.42, "competition": 0.31,
+                 "monthly_history": [{"year": 2026, "month": 10, "volume": 74000}]},
+      "serp": [{"position": 1, "title": "...", "url": "...", "snippet": "..."}]
+    },
+    {"keyword": "esoteric long tail", "status": "no_data", "volume": null, "serp": []}
+  ]
+}
+```
+
+The search-demand layer on top of the crawl/KB method — it makes results
+more precise, it never replaces them. `keywords` come from KB
+products/intents (read the KB first through the GET route below) or
+directly from the caller; `source` records which. Each run is persisted
+via Drizzle and versioned per shop (highest version wins).
+
+Underlying measurements (DataForSEO relayed through treg.to, part of this
+skill's tool surface — the route calls them, you never call treg.to
+yourself):
+
+- `POST https://treg.to/call/dataforseo.google.keywords.volume` — batch up
+  to 1000 keywords per call; returns search volume, CPC, competition
+  (0–1 index), and monthly history. The route batches lists >1000 into
+  consecutive relay calls.
+- `POST https://treg.to/call/dataforseo.google.serp.organic` — live
+  organic SERP per keyword (position, title, URL, snippet): who ranks
+  today, the competitor-gap signal. Batched at 100 keywords per call.
+- Auth is the runtime token (`Authorization: Bearer $TREG_TOKEN`; the
+  relay also accepts `X-Treg-Token`). The token lives in the hosted
+  runtime as `SECRET_TREG_TOKEN` — never hardcode one, never ask the
+  merchant for it. Requests are public-intel: no merchant-private data
+  may ride the treg.to path.
+
+Provenance discipline: every volume/CPC/competition number and every SERP
+row is `dataforseo_measured` — measured by DataForSEO on this run, never
+estimated. A keyword with no DataForSEO row (or a null volume) comes back
+`status: "no_data"` with `volume: null` — an absent measurement is never
+written as a zero. A failed run persists nothing and returns a typed
+error: `treg_unavailable` (relay unreachable, auth rejected, or 5xx),
+`treg_invalid_response` (relay answered but the body broke the contract),
+`treg_rate_limited` (HTTP 429 — wait, then retry).
+
 ### Typed errors
 
 Every error is `{"error":{"reason","detail"}}` — never a bare 500.
@@ -75,6 +145,9 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
 | `extraction_empty` | The crawl yielded no brand/product profile to ground the KB |
 | `llm_unavailable` | The generation LLM was unreachable, rate-limited, or rejected credentials |
 | `llm_invalid_output` | The LLM produced no usable Markdown |
+| `treg_unavailable` | The treg.to relay was unreachable, rejected the token, or returned a 5xx (HTTP 502) |
+| `treg_invalid_response` | treg.to answered 2xx but the body broke the relay contract (HTTP 502) |
+| `treg_rate_limited` | treg.to returned 429 — wait, then retry (HTTP 429) |
 | `internal_error` | Bug — report it with the detail |
 
 ## Procedure
@@ -101,6 +174,23 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
    `readContent(shopId)` seam in API code). Treat it as the merchant
    context of record and carry its `provenance` label into anything you
    produce from it.
+6. **Enrich with search demand (v2).** With the KB ready, harvest the
+   keyword candidates it implies — product terms, pain phrases, the
+   persona AI-search language fingerprints from the PSI modeling below —
+   and POST them (with `source: "brand_knowledge"` when KB-derived) to
+   the enrichment endpoint. Treat the returned `search_volume`, `cpc`,
+   `competition`, `monthly_history`, and SERP rows as the demand and
+   competitive evidence base for PSI modeling and priority scoring;
+   keywords without data are `no_data` — carry that forward as
+   "unmeasured", never as zero demand.
+7. **AI visibility baseline (labeled procedure step, not a measurement
+   API).** Where a baseline is wanted, run 10 cold-start prompts (no
+   prior conversation) across ChatGPT Search, Perplexity, Google AI
+   Overviews, and Gemini and record which sources each answer cites.
+   Every number from this step is provenance-marked
+   `ai_visibility_baseline` (manual spot check, date, platform): it is a
+   qualitative baseline, NOT a measured conversion, traffic, or revenue
+   figure — never present it as one.
 
 ## Research rules (why the API is shaped this way)
 
@@ -118,3 +208,99 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
 - **Provenance travels.** Anything generated from the KB inherits the KB's
   provenance label. Downstream output generated from a `user_uploaded` KB
   is merchant-authored knowledge, not site-researched.
+
+## PSI framework methodology (v2 — Persona, Scenario, Intent)
+
+Follow this methodology after the KB is ready and search-demand
+enrichment has run. The normative reference is
+[docs/skills/references/psi-framework.md](../references/psi-framework.md);
+this section adapts its five-step standard to the API surface above.
+In the generative-search era (GEO/AEO), models match buyers through
+semantic persona, scenario, and intent — not literal keyword strings —
+so keyword research alone is an input, never the analysis.
+
+### Step 1 — Entity & baseline extraction
+
+Identify the business model (DTC storefront, marketplace, B2B,
+affiliate), the value proposition, and the technical/formulation moats
+from the KB (evidence-cited), and run the AI visibility baseline as
+procedure step 7 above — labeled, qualitative, never presented as
+measured conversions.
+
+### Step 2 — 4-dimension persona modeling
+
+Build 3–4 mutually exclusive, collectively exhaustive personas for the
+category. Each persona carries six fields (the "4-dimension" model of
+the reference — persona, frustration, objection, trigger):
+
+1. **Persona Title & Archetype** — e.g. "the sleep-deprived retiree".
+2. **Demographics & Profile** — age, gender, region, purchasing power /
+   price sensitivity.
+3. **Core Frustrations & Pain Points** — the deep physical, emotional,
+   or social pain.
+4. **Cognitive Bias & Objections** — defensive beliefs ("supplements
+   online are a scam", "fear of prescription side effects").
+5. **Decision Triggers** — the threshold events that force change (a
+   partner's complaint, a checkup alarm, an embarrassing trip).
+6. **AI Search Language Fingerprint** — the exact colloquial phrasings
+   the persona types into an AI chat box. These fingerprints are the
+   seed keyword list for enrichment (procedure step 6).
+
+### Step 3 — Scenario mapping with trigger events
+
+Slice the persona's day (or year) into the three decision scenes:
+
+- **Daily Routine Pain** — the quiet, recurring drain.
+- **Emergency / Acute Trigger** — the moment that sends them to an AI
+  assistant immediately.
+- **Final Shelf / Cart Comparison** — the last verification pass right
+  before the purchase button.
+
+### Step 4 — Intent classification (double taxonomy)
+
+Classify every prompt against both vocabularies, one value each — the
+same taxonomies the intent pipeline uses:
+
+**Buyer stage** (single-select): `Awareness` (mechanism literacy) →
+`Problem Discovery` (naming the problem) → `Solution Research`
+(ingredient/option surveys) → `Vendor Evaluation` (brand-vs-brand
+comparisons) → `Purchase` (refunds, coupons, avoidance-of-pitfalls) →
+`Expansion` (repurchase cycles, recommendations).
+
+**Intent category** (single-select): `Pain Point`, `Educational`,
+`Solution Research`, `Vendor Comparison`, `Pricing`, `Compliance`
+(safety/qualification/avoidance-of-pitfalls).
+
+### Step 5 — Priority scoring: Priority = f(Volume, Fit, Gap)
+
+Grade every intent S / A / B from measured evidence only:
+
+- **S (act now)** — demand is high, the business fit is strong, and no
+  single competitor monopolizes the AI answers (per the reference:
+  answers recommending no brand make up ≥25%).
+- **A (build deliberately)** — demand is clear but head competitors
+  hold the answers; break through with differentiated proof.
+- **B (long-tail maintenance)** — generic educational topics, or
+  topics a competitor monopolizes.
+
+Evidence rules, no exceptions:
+
+- **Volume must be measured.** Every volume claim in an S/A/B
+  justification cites the enrichment run (`run_id`, `version`,
+  `search_volume`, `monthly_history`). A `no_data` keyword is scored as
+  unmeasured — state "no DataForSEO data", never guess or write 0.
+- **Gap must be SERP-evidenced.** Competitor-gap claims cite the
+  organic SERP rows (positions, domains) from the same run, plus — where
+  run — the labeled AI visibility baseline. No SERP evidence, no gap
+  claim.
+- **Fit is argued from the KB**, with its own provenance chain intact.
+
+### Export format
+
+Structured per-intent records (prompt, visibility, buyer stage, intent
+category, persona, scenario context, source platform, date, competitor
+benchmarks, recommended content strategy) follow the YAML template in
+the reference document, section 3 — the BUYER INTENT GEO EXPORT SPEC.
+Visibility values in exports carry their provenance label
+(`ai_visibility_baseline` for spot checks); volume values carry
+`dataforseo_measured` with the enrichment run they came from.
