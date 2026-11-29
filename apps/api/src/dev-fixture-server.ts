@@ -30,6 +30,8 @@ import {
   MemoryBrandKnowledgeJobStore,
 } from "./plugin/brand-knowledge/store.js";
 import { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-store.js";
+import { TregDataForSeoClient } from "@intentvisible/plugin-logic";
+import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
 import { DEMO_SHOP_ID, SEED_AS_OF } from "@intentvisible/plugin-schema/seed";
 import {
   TEST_ACCESS_TOKEN,
@@ -211,6 +213,19 @@ async function main(): Promise<void> {
       shops: new DrizzlePluginReadStore(pluginDb),
       pipeline: brandKnowledgePipeline,
     },
+    // Site-research v2 enrichment: mounted only when the treg.to token is
+    // configured (SECRET_TREG_TOKEN as TREG_TOKEN in the hosted runtime);
+    // the pay-per-call surface never mounts without a real key.
+    ...(process.env.TREG_TOKEN
+      ? {
+          keywordEnrichment: {
+            shops: new DrizzlePluginReadStore(pluginDb),
+            treg: new TregDataForSeoClient(process.env.TREG_TOKEN),
+            store: new DrizzleKeywordEnrichmentStore(pluginDb),
+            nowIso: () => clock.isoNow(),
+          },
+        }
+      : {}),
   });
   registerShopifyRoutes(app, deps);
 

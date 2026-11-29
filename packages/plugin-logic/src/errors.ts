@@ -54,6 +54,34 @@ export class ConnectorStubError extends PluginLogicError {
 }
 
 /**
+ * treg.to could not be reached, rejected our credentials, or is failing
+ * server-side (network error, 4xx auth, 5xx). Retryable by the caller;
+ * never a signal to fabricate the missing measurement.
+ */
+export class TregUnavailableError extends PluginLogicError {
+  constructor(message: string) {
+    super(message);
+    this.name = "TregUnavailableError";
+  }
+}
+
+/** treg.to answered 2xx but the body does not match the relay's contract. */
+export class TregInvalidResponseError extends PluginLogicError {
+  constructor(message: string) {
+    super(message);
+    this.name = "TregInvalidResponseError";
+  }
+}
+
+/** treg.to answered 429 — the caller must wait and retry. */
+export class TregRateLimitedError extends PluginLogicError {
+  constructor(message: string) {
+    super(message);
+    this.name = "TregRateLimitedError";
+  }
+}
+
+/**
  * Merchant-private data was offered to the treg.to public-intel path.
  * Design §1.5 分工红线: private data and authorized actions travel through
  * Nango (nango.proxy()) only — treg.to is public intelligence with our

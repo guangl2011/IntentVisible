@@ -223,6 +223,36 @@ export const brandKnowledge = sqliteTable(
 );
 
 /**
+ * Site-research v2 keyword-enrichment runs: one row per enrichment run —
+ * a batch of keywords measured against DataForSEO through treg.to. The
+ * current run for a shop is its highest version; the payload is the
+ * validated per-keyword enrichment JSON (volume/CPC/competition, SERP
+ * top results), provenance `dataforseo_measured` — never fabricated.
+ */
+export const keywordEnrichmentRuns = sqliteTable(
+  "keyword_enrichment_runs",
+  {
+    /** `kenr_<uuid>` — stable id downstream readers cite. */
+    id: text("id").primaryKey(),
+    shopId: text("shop_id").notNull(),
+    /** Monotonic per shop — each run advances the shop's history. */
+    version: integer("version").notNull(),
+    /** Where the keyword list came from: direct input or the brand KB. */
+    source: text("source").notNull(),
+    keywordCount: integer("keyword_count").notNull(),
+    /** The provenance label every response echoes. */
+    provenance: text("provenance").notNull(),
+    /** Validated enrichment result JSON (per-keyword records). */
+    payload: text("payload").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("keyword_enrichment_runs_shop_version_uq").on(table.shopId, table.version),
+    index("keyword_enrichment_runs_shop_idx").on(table.shopId),
+  ],
+);
+
+/**
  * Intent Match affiliate visits (scope ④): external traffic the match
  * engine brought, linked to orders through the shared tracking-code
  * system (§2.5 Affiliate Visit → Commission).

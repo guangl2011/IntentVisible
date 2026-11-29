@@ -208,6 +208,9 @@ importers:
       '@intentvisible/metrics':
         specifier: workspace:*
         version: link:../../packages/metrics
+      '@intentvisible/plugin-logic':
+        specifier: workspace:*
+        version: link:../../packages/plugin-logic
       '@intentvisible/plugin-schema':
         specifier: workspace:*
         version: link:../../packages/plugin-schema

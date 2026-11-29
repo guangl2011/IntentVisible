@@ -78,3 +78,21 @@ export {
   type BrandKnowledgeContent,
   type BrandKnowledgeJobRecord,
 } from "./plugin/brand-knowledge/types.js";
+export {
+  registerKeywordEnrichmentRoutes,
+  type KeywordEnrichmentDeps,
+  type TregKeywordEnrichmentClient,
+} from "./plugin/keyword-enrichment/routes.js";
+export {
+  DrizzleKeywordEnrichmentStore,
+  type KeywordEnrichmentStore,
+} from "./plugin/keyword-enrichment/store.js";
+export { mergeEnrichment, chunkKeywords } from "./plugin/keyword-enrichment/service.js";
+export {
+  KEYWORD_ENRICHMENT_PROVENANCE,
+  KEYWORD_ENRICHMENT_SOURCES,
+  type EnrichedKeyword,
+  type KeywordEnrichmentErrorReason,
+  type KeywordEnrichmentRun,
+  type KeywordEnrichmentSource,
+} from "./plugin/keyword-enrichment/types.js";
