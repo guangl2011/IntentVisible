@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { ConnectorStubError, PrivateDataRoutingError } from "../src/errors.js";
+import { ConnectorStubError, PrivateDataRoutingError, TregInvalidResponseError } from "../src/errors.js";
 import { DeterministicNangoStub } from "../src/connectors/nango.js";
 import {
   DeterministicTregtoStub,
   assertNotMerchantPrivate,
+  parseVolumeResponse,
 } from "../src/connectors/tregto.js";
 
 describe("Nango stub (merchant-private OAuth, nango.proxy())", () => {
@@ -164,5 +165,60 @@ describe("treg.to isolation — private merchant data never routes through it (d
         path: "/reports/overview",
       }),
     ).toThrow(PrivateDataRoutingError);
+  });
+});
+
+
+describe("treg.to volume parser — live wire contract (verified 2026-11-29)", () => {
+  it("parses {_treg, output: {rows}} into normalized volume entries", () => {
+    const response = parseVolumeResponse({
+      _treg: { cost: 0.001 },
+      output: {
+        rows: [
+          {
+            keyword: "lifepo4 portable power station",
+            volume: 480,
+            cpc: 0.31,
+            difficulty: 12,
+            competition: 0.22,
+            is_data_found: true,
+            history_trend: [
+              { year: 2026, month: 9, volume: 460 },
+              { year: 2026, month: 10, volume: 480 },
+            ],
+          },
+          // A row the provider found no data for: measured fields stay null
+          // (never zero).
+          {
+            keyword: "unmeasured keyword",
+            volume: null,
+            cpc: null,
+            difficulty: null,
+            competition: null,
+            is_data_found: false,
+            history_trend: [],
+          },
+        ],
+      },
+      raw: {},
+    });
+    expect(response.items).toHaveLength(2);
+    expect(response.items[0]).toEqual({
+      keyword: "lifepo4 portable power station",
+      search_volume: 480,
+      cpc: 0.31,
+      competition: 0.22,
+      monthly_history: [
+        { year: 2026, month: 9, volume: 460 },
+        { year: 2026, month: 10, volume: 480 },
+      ],
+    });
+    expect(response.items[1]?.search_volume).toBeNull();
+    expect(response.items[1]?.monthly_history).toEqual([]);
+  });
+
+  it("rejects a body without output.rows as a typed invalid response", () => {
+    // The legacy {items:[...]} shape the live API has never served.
+    expect(() => parseVolumeResponse({ items: [] })).toThrow(TregInvalidResponseError);
   });
 });

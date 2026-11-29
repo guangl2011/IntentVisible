@@ -29,6 +29,13 @@
       "when": 1795974349172,
       "tag": "0003_marketing_map",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795975954538,
+      "tag": "0004_site_visibility",
+      "breakpoints": true
     }
   ]
 }

@@ -177,17 +177,21 @@ describe("POST /v1/plugin/research/keywords/enrich — happy path", () => {
     expect(res.json().source).toBe("brand_knowledge");
   });
 
-  it("sends the Bearer token and batch body the relay contract requires", async () => {
-    // Transport-level contract check on the real client, with a scripted fetch.
+  it("sends the X-Treg-Token header and batch body the live relay contract requires", async () => {
+    // Transport-level contract check on the real client, with a scripted
+    // fetch. Auth verified live on 2026-11-29: Bearer → 402 MPP demanded,
+    // X-Treg-Token → 200 billed prepaid. The volume response parses the
+    // live wire shape {_treg, output: {rows}}.
     const calls: Array<{ url: string; init: { headers: Record<string, string>; body: string } }> = [];
     const { TregDataForSeoClient } = await import("@intentvisible/plugin-logic");
     const client = new TregDataForSeoClient("treg_test_token", async (url, init) => {
       calls.push({ url, init });
-      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      return new Response(JSON.stringify({ _treg: {}, output: { rows: [] } }), { status: 200 });
     });
     await client.fetchKeywordVolume({ keywords: ["solar generator"] });
     expect(calls[0]?.url).toBe(TREG_DATAFORSEO_VOLUME_URL);
-    expect(calls[0]?.init.headers.authorization).toBe("Bearer treg_test_token");
+    expect(calls[0]?.init.headers["x-treg-token"]).toBe("treg_test_token");
+    expect(calls[0]?.init.headers.authorization).toBeUndefined();
     expect(JSON.parse(calls[0]?.init.body ?? "{}")).toEqual({ keywords: ["solar generator"] });
   });
 });
@@ -308,7 +312,7 @@ describe("typed treg failure mapping", () => {
       await import("@intentvisible/plugin-logic");
     const client = new TregDataForSeoClient(
       "token",
-      async () => new Response(JSON.stringify({ items: [] }), { status: 200 }),
+      async () => new Response(JSON.stringify({ _treg: {}, output: { rows: [] } }), { status: 200 }),
     );
     // A plain keyword string crosses the boundary fine:
     await expect(

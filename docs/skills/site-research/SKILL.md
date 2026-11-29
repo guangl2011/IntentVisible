@@ -166,8 +166,11 @@ yourself):
 - `POST https://treg.to/call/dataforseo.google.serp.organic` — live
   organic SERP per keyword (position, title, URL, snippet): who ranks
   today, the competitor-gap signal. Batched at 100 keywords per call.
-- Auth is the runtime token (`Authorization: Bearer $TREG_TOKEN`; the
-  relay also accepts `X-Treg-Token`). The token lives in the hosted
+- Auth is the runtime token sent as `X-Treg-Token: $TREG_TOKEN`. Do NOT use
+  `Authorization: Bearer` — against the live relay every Bearer call returns
+  HTTP 402 (payment_required) demanding MPP on-chain payment, while the same
+  token under `X-Treg-Token` returns 200 and bills the prepaid balance
+  (verified live 2026-11-29). The token lives in the hosted
   runtime as `SECRET_TREG_TOKEN` — never hardcode one, never ask the
   merchant for it. Requests are public-intel: no merchant-private data
   may ride the treg.to path.

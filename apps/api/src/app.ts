@@ -46,6 +46,10 @@ import {
   registerMarketingMapRoutes,
   type MarketingMapDeps,
 } from "./plugin/marketing-map/routes.js";
+import {
+  registerVisibilityRoutes,
+  type VisibilityDeps,
+} from "./plugin/site-visibility/routes.js";
 
 export interface ApiDeps {
   pipeline: AnalyzePipeline;
@@ -85,6 +89,14 @@ export interface ApiDeps {
    * (synchronous, idempotent) and the GET read for the board.
    */
   marketingMap?: MarketingMapDeps;
+
+  /**
+   * When the site-visibility surface is composed, /v1/plugin/visibility
+   * mounts: prompt-set generation from the Marketing Map (versioned,
+   * idempotent), the async treg.to monitoring runner across AI engines,
+   * measured results, and the site-visibility-report.md generator.
+   */
+  siteVisibility?: VisibilityDeps;
 }
 
 const MarketsSchema = z
@@ -212,6 +224,10 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
   }
   if (deps.marketingMap) {
     registerMarketingMapRoutes(app, deps.marketingMap);
+  }
+
+  if (deps.siteVisibility) {
+    registerVisibilityRoutes(app, deps.siteVisibility);
   }
 
   if (deps.keywordEnrichment) {
