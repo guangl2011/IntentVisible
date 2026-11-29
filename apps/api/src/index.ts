@@ -144,8 +144,8 @@ export {
 } from "./plugin/product-inventory/types.js";
 export {
   MarketingMapGraphSchema,
-  deriveOptimizationStatus,
+  MARKETING_MAP_SCHEMA_VERSION,
+  migrateV1Graph,
   type MarketingMapGraph,
-  type OptimizationUnitStatus,
 } from "./plugin/marketing-map/graph.js";
 

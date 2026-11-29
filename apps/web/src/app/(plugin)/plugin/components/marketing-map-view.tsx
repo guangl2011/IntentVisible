@@ -58,7 +58,7 @@ export function MarketingMapView({
       ) : (
         <>
           <div className="card" data-testid="marketing-map-controls">
-            <SimulatedLabel what={t.common.simulatedChip(t.marketingMap.columns.unit)} />
+            <SimulatedLabel what={t.common.simulatedChip(t.marketingMap.title)} />
             <p className="muted">{t.marketingMap.provenanceNote(map.map_version, map.kb_version)}</p>
             {generateError !== null ? <ErrorPanel message={generateError} /> : null}
             <button

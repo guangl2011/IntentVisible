@@ -482,7 +482,7 @@ test("hub click-through: a card opens its final page", async ({ page }) => {
   await expect(page.getByTestId("match-replay-table")).toBeVisible();
 });
 
-test("marketing map: empty state → generate from the seeded KB → four columns and statuses", async ({ page, request }) => {
+test("marketing map: empty state → generate from the seeded KB → three columns, regenerate keeps them", async ({ page, request }) => {
   // First-hit compiles of the board page plus the generate round-trip;
   // the 30s default is not enough on a cold dev server.
   test.setTimeout(180_000);
@@ -524,29 +524,24 @@ test("marketing map: empty state → generate from the seeded KB → four column
   }
   await expect(board).toBeVisible();
 
-  // All four column headers, in reference order.
+  // All three column headers, in reference order — no fourth column.
   await expect(page.getByTestId("mm-column-persona").locator(".mm-column-head")).toHaveText("User Persona");
   await expect(page.getByTestId("mm-column-scenario").locator(".mm-column-head")).toHaveText("Use Scenario");
   await expect(page.getByTestId("mm-column-intent").locator(".mm-column-head")).toHaveText("Search Intent");
-  await expect(page.getByTestId("mm-column-unit").locator(".mm-column-head")).toHaveText("Optimization Unit");
+  await expect(page.getByTestId("mm-column-unit")).toHaveCount(0);
+  await expect(page.locator(".mm-card-unit")).toHaveCount(0);
 
   // The seeded KB derives two personas and their scenario chain.
   await expect(page.getByText("RV boondocker").first()).toBeVisible();
   await expect(page.getByText("Emergency-prep homeowner").first()).toBeVisible();
   await expect(page.getByText("S2000 portable power station").first()).toBeVisible();
 
-  // Optimization-unit card: a colored status banner plus the three
-  // simulated metrics.
-  const unitCard = page.locator(".mm-card-unit").first();
-  await expect(unitCard.locator(".mm-status-banner")).toBeVisible();
-  await expect(unitCard).toContainText("Visibility");
-  await expect(unitCard).toContainText("Prompt");
-  await expect(unitCard).toContainText("Articles");
-
-  // Provenance is stated on the surface: simulated numbers, derived map.
+  // Provenance is stated on the surface: derived map, no invented numbers.
   await expect(page.getByTestId("marketing-map-controls")).toContainText("generated_from_kb");
 
-  // Regenerate is idempotent — the board stays rendered.
+  // Regenerate is idempotent — the board stays rendered with three columns.
   await page.getByTestId("marketing-map-regenerate").click();
   await expect(board).toBeVisible();
+  await expect(page.getByTestId("mm-column-unit")).toHaveCount(0);
+  await expect(page.getByTestId("mm-column-intent").locator(".mm-column-head")).toHaveText("Search Intent");
 });

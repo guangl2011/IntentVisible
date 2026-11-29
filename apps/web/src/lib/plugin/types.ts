@@ -233,14 +233,9 @@ export interface AuditPayload {
 /**
  * Marketing Map wire shapes — mirrors apps/api/src/plugin/marketing-map/
  * graph.ts (the API app is the source of truth; web must not import from
- * it). Optimization-unit numbers are Phase I simulated; the UI labels
- * them simulated and never presents them as measurements.
+ * it). Node fields the KB cannot support are Phase I simulated; the UI
+ * labels them simulated and never presents them as measurements.
  */
-
-export type OptimizationUnitStatus =
-  | "needs_urgent_optimization"
-  | "needs_optimization"
-  | "performing_well";
 
 export interface MarketingMapPersonaNode {
   persona_id: string;
@@ -279,18 +274,6 @@ export interface MarketingMapIntentNode {
   provenance: "generated_from_kb";
 }
 
-export interface MarketingMapUnitNode {
-  unit_id: string;
-  intent_id: string;
-  landing_page_url: string;
-  visibility_pct: number;
-  prompt_count: number;
-  articles_count: number;
-  status: OptimizationUnitStatus;
-  data_mode: "llm_simulated";
-  provenance: "generated_from_kb";
-}
-
 export interface MarketingMapGraphPayload {
   schema_version: string;
   shop_id: string;
@@ -303,7 +286,6 @@ export interface MarketingMapGraphPayload {
   personas: MarketingMapPersonaNode[];
   scenarios: MarketingMapScenarioNode[];
   intents: MarketingMapIntentNode[];
-  optimization_units: MarketingMapUnitNode[];
 }
 
 export interface MarketingMapResponse {

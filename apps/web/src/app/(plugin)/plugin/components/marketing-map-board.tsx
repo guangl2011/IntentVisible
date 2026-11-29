@@ -4,17 +4,13 @@ import type {
   MarketingMapIntentNode,
   MarketingMapPersonaNode,
   MarketingMapScenarioNode,
-  MarketingMapUnitNode,
 } from "../../../../lib/plugin/types";
 
 /**
- * The Marketing Map board (Deliverable 2): the four-column layout —
- * User Persona / Use Scenario / Search Intent / Optimization Unit —
- * with cards connected left-to-right, per the tryaivisible /marketing
- * reference. Presentational: takes the parsed graph and the dictionary
- * slice; every simulated number (Visibility %, Prompt, Articles) renders
- * under the simulated banner the page owns, and the optimization-unit
- * status banners are the three colors the reference shows.
+ * The Marketing Map board (Deliverable 2): the three-column layout —
+ * User Persona / Use Scenario / Search Intent — with cards connected
+ * left-to-right, per the tryaivisible /marketing reference. Presentational:
+ * takes the parsed graph and the dictionary slice.
  *
  * Narrow embedded views fall back to horizontal scroll (`.mm-board`
  * min-widths in globals.css) — the same graceful-degradation choice the
@@ -38,7 +34,7 @@ function Card({
   subtitle,
   children,
 }: {
-  kind: "persona" | "scenario" | "intent" | "unit";
+  kind: "persona" | "scenario" | "intent";
   title: string;
   subtitle: string;
   children?: React.ReactNode;
@@ -111,77 +107,28 @@ function IntentCard({ intent, t }: { intent: MarketingMapIntentNode; t: Marketin
   );
 }
 
-/** Status-banner text and class — the three reference states. */
-export function unitStatusBanner(
-  status: MarketingMapUnitNode["status"],
-  t: MarketingMapCopy,
-): { label: string; className: string } {
-  switch (status) {
-    case "needs_urgent_optimization":
-      return { label: t.statusUrgent, className: "mm-status-urgent" };
-    case "needs_optimization":
-      return { label: t.statusNeedsWork, className: "mm-status-needs-work" };
-    case "performing_well":
-      return { label: t.statusPerforming, className: "mm-status-performing" };
-  }
-}
-
-function UnitCard({ unit, t }: { unit: MarketingMapUnitNode; t: MarketingMapCopy }) {
-  const banner = unitStatusBanner(unit.status, t);
-  return (
-    <Card kind="unit" title={unit.landing_page_url} subtitle={t.unitFields.landingPage}>
-      <div className={`mm-status-banner ${banner.className}`} data-testid={`unit-status-${unit.unit_id}`}>
-        {banner.label}
-      </div>
-      <div className="mm-unit-metrics">
-        <div className="mm-unit-metric">
-          <span className="mm-unit-metric-label">{t.unitFields.visibility}</span>
-          <span className="mm-unit-metric-value">{unit.visibility_pct}%</span>
-        </div>
-        <div className="mm-unit-metric">
-          <span className="mm-unit-metric-label">{t.unitFields.prompts}</span>
-          <span className="mm-unit-metric-value">{unit.prompt_count}</span>
-        </div>
-        <div className="mm-unit-metric">
-          <span className="mm-unit-metric-label">{t.unitFields.articles}</span>
-          <span className="mm-unit-metric-value">{unit.articles_count}</span>
-        </div>
-      </div>
-    </Card>
-  );
-}
-
 /**
  * Groups the flat graph into per-persona card stacks — the board renders
- * persona → their scenarios → each scenario's intents → that intent's
- * units, so connected cards line up left-to-right. An intent may carry
- * several optimization units (one per landing page) and all render.
- * Personas without scenarios still render (the map must not hide a
- * modeled persona).
+ * persona → their scenarios → each scenario's intents, so connected cards
+ * line up left-to-right. Personas without scenarios still render (the map
+ * must not hide a modeled persona).
  */
 export interface PersonaStack {
   persona: MarketingMapPersonaNode;
   scenarios: {
     scenario: MarketingMapScenarioNode;
-    intents: { intent: MarketingMapIntentNode; units: MarketingMapUnitNode[] }[];
+    intents: MarketingMapIntentNode[];
   }[];
 }
 
 export function groupPersonaStacks(graph: MarketingMapGraphPayload): PersonaStack[] {
-  const unitsByIntent = new Map<string, MarketingMapUnitNode[]>();
-  for (const unit of graph.optimization_units) {
-    const units = unitsByIntent.get(unit.intent_id);
-    unitsByIntent.set(unit.intent_id, units === undefined ? [unit] : [...units, unit]);
-  }
   return graph.personas.map((persona) => ({
     persona,
     scenarios: graph.scenarios
       .filter((scenario) => scenario.persona_id === persona.persona_id)
       .map((scenario) => ({
         scenario,
-        intents: graph.intents
-          .filter((intent) => intent.scenario_id === scenario.scenario_id)
-          .map((intent) => ({ intent, units: unitsByIntent.get(intent.intent_id) ?? [] })),
+        intents: graph.intents.filter((intent) => intent.scenario_id === scenario.scenario_id),
       })),
   }));
 }
@@ -208,17 +155,7 @@ export function MarketingMapBoard({ graph, t }: { graph: MarketingMapGraphPayloa
         <h3 className="mm-column-head">{t.columns.intent}</h3>
         {stacks.flatMap((stack) =>
           stack.scenarios.flatMap((entry) =>
-            entry.intents.map(({ intent }) => <IntentCard key={intent.intent_id} intent={intent} t={t} />),
-          ),
-        )}
-      </div>
-      <div className="mm-column" data-testid="mm-column-unit">
-        <h3 className="mm-column-head">{t.columns.unit}</h3>
-        {stacks.flatMap((stack) =>
-          stack.scenarios.flatMap((entry) =>
-            entry.intents.flatMap(({ units }) =>
-              units.map((unit) => <UnitCard key={unit.unit_id} unit={unit} t={t} />),
-            ),
+            entry.intents.map((intent) => <IntentCard key={intent.intent_id} intent={intent} t={t} />),
           ),
         )}
       </div>

@@ -441,15 +441,15 @@ describe("small label helpers", () => {
   });
 });
 
-describe("MarketingMapBoard — the four-column board", () => {
+describe("MarketingMapBoard — the three-column board", () => {
   const t = dictionaryFor("en");
 
-  it("renders the four column headers in reference order", () => {
+  it("renders the three column headers in reference order and no fourth column", () => {
     const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
     expect(html).toContain("User Persona");
     expect(html).toContain("Use Scenario");
     expect(html).toContain("Search Intent");
-    expect(html).toContain("Optimization Unit");
+    expect(html).not.toContain("Optimization Unit");
   });
 
   it("renders the persona, scenario, and intent field lists", () => {
@@ -464,32 +464,11 @@ describe("MarketingMapBoard — the four-column board", () => {
     expect(html).toContain("Expected Answer Format");
   });
 
-  it("renders all three optimization-unit status banners with their classes", () => {
-    const base = MARKETING_MAP.optimization_units[0];
-    if (base === undefined) {
-      throw new Error("fixture lost its unit");
-    }
-    const graph: typeof MARKETING_MAP = {
-      ...MARKETING_MAP,
-      optimization_units: [
-        base,
-        { ...base, unit_id: "unit_b", status: "needs_optimization" },
-        { ...base, unit_id: "unit_c", status: "performing_well" },
-      ],
-    };
-    const html = renderToStaticMarkup(<MarketingMapBoard graph={graph} t={t.marketingMap} />);
-    expect(html).toContain("mm-status-urgent");
-    expect(html).toContain("Needs urgent optimization");
-    expect(html).toContain("mm-status-needs-work");
-    expect(html).toContain("Needs optimization");
-    expect(html).toContain("mm-status-performing");
-    expect(html).toContain("Performing well");
-  });
-
-  it("renders visibility, prompt, and article counts on the unit card", () => {
+  it("renders no optimization-unit card, status banner, or simulated metrics", () => {
     const html = renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} t={t.marketingMap} />);
-    expect(html).toContain("12%");
-    expect(html).toContain("Visibility");
+    expect(html).not.toContain("mm-card-unit");
+    expect(html).not.toContain("mm-status-banner");
+    expect(html).not.toContain("Visibility");
   });
 
   it("keeps a scenarioless persona visible instead of hiding it", () => {
@@ -497,13 +476,13 @@ describe("MarketingMapBoard — the four-column board", () => {
     expect(html).toContain("Emergency-prep homeowner");
   });
 
-  it("pairs each scenario with its persona and renders every unit for an intent", () => {
+  it("pairs each scenario with its persona and each intent with its scenario", () => {
     const stacks = groupPersonaStacks(MARKETING_MAP);
     expect(stacks).toHaveLength(2);
     const rv = stacks.find((stack) => stack.persona.persona_id === "persona_rv");
     expect(rv?.scenarios[0]?.scenario.scenario_id).toBe("scenario_fridge");
-    expect(rv?.scenarios[0]?.intents[0]?.units.map((unit) => unit.unit_id)).toEqual([
-      "unit_fridge_guide",
+    expect(rv?.scenarios[0]?.intents.map((intent) => intent.intent_id)).toEqual([
+      "intent_fridge_runtime",
     ]);
     const bare = stacks.find((stack) => stack.persona.persona_id === "persona_emergency");
     expect(bare?.scenarios).toEqual([]);

@@ -25,7 +25,7 @@ export const COMPETITORS = ["EcoFlow", "Bluetti"];
 /** A valid two-intent graph in map generator shape (persona → scenario → intent). */
 export function testGraph(): MarketingMapGraph {
   return {
-    schema_version: "1.0.0",
+    schema_version: "2.0.0",
     shop_id: SHOP,
     kb_id: "kb_demo",
     kb_version: 1,
@@ -75,7 +75,6 @@ export function testGraph(): MarketingMapGraph {
         provenance: "generated_from_kb",
       },
     ],
-    optimization_units: [],
   };
 }
 
