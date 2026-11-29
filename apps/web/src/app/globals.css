@@ -1772,6 +1772,20 @@ button.danger:disabled {
   font-size: 0.9rem;
 }
 
+/* --- Back navigation from module-hub sub-pages (design v1.5 §2.1) --- */
+.iv-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--iv-space-1);
+  color: var(--iv-text-subdued);
+  font-size: 0.9rem;
+}
+
+.iv-back-link:hover {
+  color: var(--iv-brand);
+  text-decoration: none;
+}
+
 /* --- Charts --- */
 .iv-minitrend {
   display: block;

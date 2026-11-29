@@ -8,11 +8,12 @@ import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin } from "../../../../lib/plugin/load";
 import { AttributionPanels } from "../components/attribution-panels";
+import { BackLink } from "../components/back-link";
 import { BlindSpotFooter } from "../components/red-lines";
 import { usePluginPage } from "../use-plugin-page";
 
 /**
- * Attribution — the intent correlation model (design v1.4 §1.8): Intent
+ * Attribution — the intent correlation model (design v1.5 §1.8): Intent
  * Yield, Demand Gap buckets, Channel Quality, the D→T→O funnel, and
  * Opportunity Scores that are always labeled estimated.
  */
@@ -28,6 +29,7 @@ export default function AttributionPage() {
 
   return (
     <>
+      <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.attribution.title}</h1>
       <p className="muted">{t.attribution.intro}</p>
       {result?.ok ? <DataModeHeader dataMode={result.data.dataMode} /> : null}

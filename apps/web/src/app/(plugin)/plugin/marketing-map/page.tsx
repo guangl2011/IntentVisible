@@ -2,10 +2,11 @@
 
 import { MARKETING_MAP_NODES } from "../../../../lib/plugin/demo-fixtures";
 import { useT } from "../../../../lib/plugin/i18n/locale";
+import { BackLink } from "../components/back-link";
 import { BlindSpotFooter, SimulatedLabel } from "../components/red-lines";
 
 /**
- * Marketing Map (design v1.4 §2.3): persona × scenario × competitor
+ * Marketing Map (design v1.5 §2.3): persona × scenario × competitor
  * cards with the evidence sentence (or the explicit assumption mark)
  * behind each node — Gate 1 review lives in the pipeline pages.
  */
@@ -13,6 +14,7 @@ export default function MarketingMapPage() {
   const t = useT();
   return (
     <>
+      <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.marketingMap.title}</h1>
       <p className="muted">{t.marketingMap.intro}</p>
       <SimulatedLabel what={t.simLabels.mapNodes} />

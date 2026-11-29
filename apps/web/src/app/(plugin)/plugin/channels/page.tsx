@@ -7,11 +7,13 @@ import { ErrorPanel, LoadingPanel } from "../../../(dashboard)/components/panels
 import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin } from "../../../../lib/plugin/load";
+import { BackLink } from "../components/back-link";
 import { BlindSpotFooter, SimulatedLabel } from "../components/red-lines";
 import { usePluginPage } from "../use-plugin-page";
 
 /**
- * Channels (design v1.4 §2.5): Play / Ads channel switches, the partner
+ * Channels (design v1.5 §2.5, Intent Match sub-page): Play / Ads channel
+ * switches, the partner
  * whitelist, and the per-channel / per-partner visit-order splits the
  * match route measures. Channel enablement is a Phase I display —
  * toggling ships with the channels writer.
@@ -28,6 +30,7 @@ export default function ChannelsPage() {
 
   return (
     <>
+      <BackLink href="/plugin/match" label={t.backTo.match} />
       <h1>{t.channels.title}</h1>
       <p className="muted">{t.channels.intro}</p>
       {result?.ok ? <DataModeHeader dataMode={result.data.dataMode} /> : null}

@@ -2,10 +2,11 @@
 
 import { SKU_MAPPINGS } from "../../../../lib/plugin/demo-fixtures";
 import { useT } from "../../../../lib/plugin/i18n/locale";
+import { BackLink } from "../components/back-link";
 import { BlindSpotFooter, SimulatedLabel } from "../components/red-lines";
 
 /**
- * Products & SKUs (design v1.4 §2.3): SKU ↔ intent many-to-many mapping,
+ * Products & SKUs (design v1.5 §2.3): SKU ↔ intent many-to-many mapping,
  * inventory linkage, and the match-eligibility switch shared with
  * Intent Match.
  */
@@ -13,6 +14,7 @@ export default function ProductsPage() {
   const t = useT();
   return (
     <>
+      <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.products.title}</h1>
       <p className="muted">{t.products.intro}</p>
       <SimulatedLabel what={t.simLabels.skuMappings} />
