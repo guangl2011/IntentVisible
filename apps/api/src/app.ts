@@ -42,6 +42,10 @@ import {
   registerKeywordEnrichmentRoutes,
   type KeywordEnrichmentDeps,
 } from "./plugin/keyword-enrichment/routes.js";
+import {
+  registerMarketingMapRoutes,
+  type MarketingMapDeps,
+} from "./plugin/marketing-map/routes.js";
 
 export interface ApiDeps {
   pipeline: AnalyzePipeline;
@@ -74,6 +78,13 @@ export interface ApiDeps {
    * token is configured), POST /v1/plugin/research/keywords/enrich mounts.
    */
   keywordEnrichment?: KeywordEnrichmentDeps;
+
+  /**
+   * When the Marketing Map surface is composed, /v1/plugin/marketing-map
+   * mounts: deterministic map generation from the Brand Knowledge base
+   * (synchronous, idempotent) and the GET read for the board.
+   */
+  marketingMap?: MarketingMapDeps;
 }
 
 const MarketsSchema = z
@@ -198,6 +209,9 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
 
   if (deps.brandKnowledge) {
     registerBrandKnowledgeRoutes(app, deps.brandKnowledge);
+  }
+  if (deps.marketingMap) {
+    registerMarketingMapRoutes(app, deps.marketingMap);
   }
 
   if (deps.keywordEnrichment) {

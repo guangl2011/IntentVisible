@@ -5,7 +5,7 @@ import { E2E_PASSCODE } from "./config-url";
 /**
  * Plugin Phase I flow (embedded left-sidebar IA per the Nov 26 brief
  * that supersedes design v1.5's top-nav decision): login → the fixed
- * left sidebar's exactly-seven menu items inside the full-width frame,
+ * left sidebar's exactly-eight menu items inside the full-width frame,
  * the Overview's four blocks in order, the §2.7 red lines (source
  * labels, blind-spot footers, empty states), the §2.9 DeepLumen
  * patterns, the §2.5 Commission page, and the en/zh language switch —
@@ -24,17 +24,17 @@ async function login(page: Page): Promise<void> {
 
 /**
  * Embedded IA red line: the plugin renders the fixed left sidebar with
- * exactly seven menu items — Intent Library / Intent Audit / Intent
- * Match / Intent Traffic / Commission / Plan / Settings — plus the
- * brand link back to the Overview home. The old dashboard navigation
- * (Queue / Research / Marketing Map / History / Agents) must never
- * render on a plugin surface.
+ * exactly eight menu items — Intent Library / Marketing Map / Intent
+ * Audit / Intent Match / Intent Traffic / Commission / Plan / Settings —
+ * plus the brand link back to the Overview home. The old dashboard
+ * navigation (Queue / History / Agents) must never render on a plugin
+ * surface.
  */
 async function assertPluginChrome(page: Page): Promise<void> {
   const sidebar = page.getByTestId("plugin-sidebar");
   await expect(sidebar).toBeVisible();
-  await expect(sidebar.locator(".iv-sidebar-items > li")).toHaveCount(7);
-  for (const link of ["Intent Library", "Intent Audit", "Intent Match", "Intent Traffic", "Commission", "Plan", "Settings"]) {
+  await expect(sidebar.locator(".iv-sidebar-items > li")).toHaveCount(8);
+  for (const link of ["Intent Library", "Marketing Map", "Intent Audit", "Intent Match", "Intent Traffic", "Commission", "Plan", "Settings"]) {
     await expect(sidebar.getByRole("link", { name: link, exact: false })).toBeVisible();
   }
   // The Overview home is not a menu item; it is reached via the brand link.
@@ -479,4 +479,73 @@ test("hub click-through: a card opens its final page", async ({ page }) => {
   await page.locator(".iv-module-grid .iv-link-card").first().click();
   await expect(page).toHaveURL(new RegExp("/plugin/match/replays$"));
   await expect(page.getByTestId("match-replay-table")).toBeVisible();
+});
+
+test("marketing map: empty state → generate from the seeded KB → four columns and statuses", async ({ page, request }) => {
+  // First-hit compiles of the board page plus the generate round-trip;
+  // the 30s default is not enough on a cold dev server.
+  test.setTimeout(180_000);
+
+  // Seed the Brand Knowledge base through the real upload route — the
+  // map generation's deterministic input. An already-seeded fixture
+  // server (reuseExistingServer) replies 409; either way a KB exists.
+  const kbMarkdown = [
+    "# Brand Profile",
+    "Solix Demo — portable power stations for camping and home backup.",
+    "",
+    "## Audiences",
+    "- RV boondocker — runs a 12V fridge off a portable power station overnight; watches capacity and recharge flexibility.",
+    "- Emergency-prep homeowner — keeps essentials powered during outages.",
+    "",
+    "## Products & Offerings",
+    "- S2000 portable power station — 12V fridge runtime for multi-day trips (evidence: https://solix-demo.example.com/products/s2000).",
+    "",
+    "## Positioning",
+    "- Verified capacity and runtime math, not marketing watt-hours.",
+    "",
+    "## Key Constraints",
+    "- Wh capacity must cover 10+ hours of compressor cycling.",
+  ].join("\n");
+  const upload = await request.post("http://127.0.0.1:4310/v1/plugin/brand-knowledge/upload", {
+    data: { shop_id: "shop_solix_demo", filename: "brand-knowledge.md", content: kbMarkdown },
+  });
+  expect([201, 409]).toContain(upload.status());
+
+  await login(page);
+  await page.goto("/plugin/marketing-map");
+
+  // Empty state until a map exists; generate from the seeded KB. On a
+  // reused fixture server the map may already be generated.
+  const empty = page.getByTestId("marketing-map-empty");
+  const board = page.getByTestId("marketing-map-board");
+  if (await empty.isVisible()) {
+    await page.getByTestId("marketing-map-generate").click();
+  }
+  await expect(board).toBeVisible();
+
+  // All four column headers, in reference order.
+  await expect(page.getByTestId("mm-column-persona").locator(".mm-column-head")).toHaveText("User Persona");
+  await expect(page.getByTestId("mm-column-scenario").locator(".mm-column-head")).toHaveText("Use Scenario");
+  await expect(page.getByTestId("mm-column-intent").locator(".mm-column-head")).toHaveText("Search Intent");
+  await expect(page.getByTestId("mm-column-unit").locator(".mm-column-head")).toHaveText("Optimization Unit");
+
+  // The seeded KB derives two personas and their scenario chain.
+  await expect(page.getByText("RV boondocker").first()).toBeVisible();
+  await expect(page.getByText("Emergency-prep homeowner").first()).toBeVisible();
+  await expect(page.getByText("S2000 portable power station").first()).toBeVisible();
+
+  // Optimization-unit card: a colored status banner plus the three
+  // simulated metrics.
+  const unitCard = page.locator(".mm-card-unit").first();
+  await expect(unitCard.locator(".mm-status-banner")).toBeVisible();
+  await expect(unitCard).toContainText("Visibility");
+  await expect(unitCard).toContainText("Prompt");
+  await expect(unitCard).toContainText("Articles");
+
+  // Provenance is stated on the surface: simulated numbers, derived map.
+  await expect(page.getByTestId("marketing-map-controls")).toContainText("generated_from_kb");
+
+  // Regenerate is idempotent — the board stays rendered.
+  await page.getByTestId("marketing-map-regenerate").click();
+  await expect(board).toBeVisible();
 });

@@ -253,6 +253,38 @@ export const keywordEnrichmentRuns = sqliteTable(
 );
 
 /**
+ * Marketing Map versions (Phase I): one row per map write, highest version
+ * wins — the same current-per-shop convention as brand_knowledge. The map
+ * is generated from the shop's Brand Knowledge base; `kb_id`/`kb_version`
+ * pin the exact KB a version was derived from, so regeneration against an
+ * unchanged KB can short-circuit (idempotent regenerate). The graph is the
+ * validated MarketingMapGraph JSON, addressed by the API layer's Zod
+ * schema on both write and read.
+ */
+export const marketingMap = sqliteTable(
+  "marketing_map",
+  {
+    /** `mm_<uuid>` — stable id the GET route echoes. */
+    id: text("id").primaryKey(),
+    shopId: text("shop_id").notNull(),
+    /** Monotonic per shop — every materially new map advances it. */
+    version: integer("version").notNull(),
+    /** MARKETING_MAP_PROVENANCES — the label every response echoes. */
+    provenance: text("provenance").notNull(),
+    /** The Brand Knowledge base row this map was derived from. */
+    kbId: text("kb_id").notNull(),
+    kbVersion: integer("kb_version").notNull(),
+    /** Validated MarketingMapGraph JSON — the full board payload. */
+    graph: text("graph").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("marketing_map_shop_version_uq").on(table.shopId, table.version),
+    index("marketing_map_shop_idx").on(table.shopId),
+  ],
+);
+
+/**
  * Intent Match affiliate visits (scope ④): external traffic the match
  * engine brought, linked to orders through the shared tracking-code
  * system (§2.5 Affiliate Visit → Commission).

@@ -32,6 +32,8 @@ import {
 import { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-store.js";
 import { TregDataForSeoClient } from "@intentvisible/plugin-logic";
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
+import { MarketingMapPipeline } from "./plugin/marketing-map/pipeline.js";
+import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
 import { DEMO_SHOP_ID, SEED_AS_OF } from "@intentvisible/plugin-schema/seed";
 import {
   TEST_ACCESS_TOKEN,
@@ -226,6 +228,15 @@ async function main(): Promise<void> {
           },
         }
       : {}),
+
+    marketingMap: {
+      shops: new DrizzlePluginReadStore(pluginDb),
+      pipeline: new MarketingMapPipeline({
+        mapStore: new DrizzleMarketingMapStore(pluginDb),
+        readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
+        clock,
+      }),
+    },
   });
   registerShopifyRoutes(app, deps);
 

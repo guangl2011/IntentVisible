@@ -27,39 +27,6 @@ export const SITE_RESEARCH_STEPS: PipelineStep[] = [
   },
 ];
 
-/** §2.3 Marketing Map — persona × scenario × competitor cards. */
-export interface MapNode {
-  persona: string;
-  scenario: string;
-  competitor: string;
-  evidence: string;
-  assumption: boolean;
-}
-
-export const MARKETING_MAP_NODES: MapNode[] = [
-  {
-    persona: "RV boondocker",
-    scenario: "Running a 12V fridge off a portable power station overnight",
-    competitor: "EcoFlow",
-    evidence: "Fridge-runtime questions dominate the store's AI referral prompts.",
-    assumption: false,
-  },
-  {
-    persona: "Van-life weekend camper",
-    scenario: "Recharging a station from rooftop solar while parked",
-    competitor: "Jackery",
-    evidence: "Solar-recharge scenarios recur across the catalog's product pages.",
-    assumption: false,
-  },
-  {
-    persona: "Emergency-prep homeowner",
-    scenario: "Backup power for a home freezer during outages",
-    competitor: "Anker SOLIX",
-    evidence: "No page currently answers the outage-backup scenario — derived as an assumption.",
-    assumption: true,
-  },
-];
-
 /** §2.3 Products & SKUs — SKU ↔ intent mapping eligibility. */
 export interface SkuMapping {
   sku: string;

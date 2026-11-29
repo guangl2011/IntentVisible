@@ -229,3 +229,86 @@ export interface AuditPayload {
     track_b: { status: "phase_2_stub"; reason: string };
   };
 }
+
+/**
+ * Marketing Map wire shapes — mirrors apps/api/src/plugin/marketing-map/
+ * graph.ts (the API app is the source of truth; web must not import from
+ * it). Optimization-unit numbers are Phase I simulated; the UI labels
+ * them simulated and never presents them as measurements.
+ */
+
+export type OptimizationUnitStatus =
+  | "needs_urgent_optimization"
+  | "needs_optimization"
+  | "performing_well";
+
+export interface MarketingMapPersonaNode {
+  persona_id: string;
+  name: string;
+  core_role: string;
+  anxiety?: string;
+  primary_focus?: string;
+  cognition_level?: string;
+  price_sensitivity?: string;
+  data_mode: "llm_simulated";
+  provenance: "generated_from_kb";
+}
+
+export interface MarketingMapScenarioNode {
+  scenario_id: string;
+  persona_id: string;
+  name: string;
+  key_constraint?: string;
+  decision_window?: string;
+  use_environment?: string;
+  trigger_situation?: string;
+  data_mode: "llm_simulated";
+  provenance: "generated_from_kb";
+}
+
+export interface MarketingMapIntentNode {
+  intent_id: string;
+  scenario_id: string;
+  name: string;
+  core_need: string;
+  intent_type?: string;
+  purchase_intent?: string;
+  implicit_comparison?: string;
+  expected_answer_format?: string;
+  data_mode: "llm_simulated";
+  provenance: "generated_from_kb";
+}
+
+export interface MarketingMapUnitNode {
+  unit_id: string;
+  intent_id: string;
+  landing_page_url: string;
+  visibility_pct: number;
+  prompt_count: number;
+  articles_count: number;
+  status: OptimizationUnitStatus;
+  data_mode: "llm_simulated";
+  provenance: "generated_from_kb";
+}
+
+export interface MarketingMapGraphPayload {
+  schema_version: string;
+  shop_id: string;
+  kb_id: string;
+  kb_version: number;
+  map_version: number;
+  provenance: "generated_from_kb";
+  data_mode: "llm_simulated";
+  generated_at: string;
+  personas: MarketingMapPersonaNode[];
+  scenarios: MarketingMapScenarioNode[];
+  intents: MarketingMapIntentNode[];
+  optimization_units: MarketingMapUnitNode[];
+}
+
+export interface MarketingMapResponse {
+  shop_id: string;
+  provenance: "generated_from_kb";
+  data_mode: RunDataMode;
+  map: MarketingMapGraphPayload;
+}

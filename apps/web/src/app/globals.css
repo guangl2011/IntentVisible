@@ -1984,3 +1984,123 @@ button.danger:disabled {
     display: none;
   }
 }
+
+/* --- Marketing Map board (plugin) --- */
+/* Four columns connected left-to-right; narrow embedded views get a
+   horizontal scroll rather than a crushed layout (the same graceful
+   fallback the pipeline graph panels use). */
+.mm-board {
+  display: flex;
+  gap: var(--iv-space-4);
+  overflow-x: auto;
+  padding-bottom: var(--iv-space-3);
+}
+
+.mm-column {
+  flex: 1 0 240px;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--iv-space-3);
+}
+
+.mm-column-head {
+  margin: 0;
+  padding: var(--iv-space-2) var(--iv-space-3);
+  border-radius: var(--iv-radius);
+  background: var(--iv-brand-soft);
+  color: var(--iv-brand);
+  font-size: 0.9rem;
+}
+
+.mm-card {
+  background: var(--iv-surface);
+  border: 1px solid var(--iv-border);
+  border-radius: var(--iv-radius);
+  box-shadow: var(--iv-shadow);
+  padding: var(--iv-space-3);
+  font-size: 0.85rem;
+}
+
+.mm-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--iv-space-2);
+  margin-bottom: var(--iv-space-2);
+}
+
+.mm-card-title {
+  font-size: 0.9rem;
+}
+
+.mm-card-kind {
+  color: var(--iv-text-subdued);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.mm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--iv-space-1) 0;
+  border-top: 1px solid var(--iv-border);
+}
+
+.mm-field-label {
+  color: var(--iv-text-subdued);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.mm-status-banner {
+  display: block;
+  margin-bottom: var(--iv-space-2);
+  padding: var(--iv-space-1) var(--iv-space-2);
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.mm-status-urgent {
+  background: rgba(192, 57, 43, 0.12);
+  color: var(--iv-red);
+}
+
+.mm-status-needs-work {
+  background: rgba(183, 121, 31, 0.14);
+  color: var(--iv-amber);
+}
+
+.mm-status-performing {
+  background: rgba(31, 122, 77, 0.12);
+  color: var(--iv-green);
+}
+
+.mm-unit-metrics {
+  display: flex;
+  gap: var(--iv-space-3);
+}
+
+.mm-unit-metric {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: var(--iv-space-1) var(--iv-space-2);
+  border-radius: 6px;
+  background: var(--iv-surface-sunk);
+  text-align: center;
+}
+
+.mm-unit-metric-label {
+  color: var(--iv-text-subdued);
+  font-size: 0.7rem;
+}
+
+.mm-unit-metric-value {
+  font-weight: 600;
+}

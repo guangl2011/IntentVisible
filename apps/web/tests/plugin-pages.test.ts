@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createPluginClient } from "../src/lib/plugin/client";
 import { DEMO_SHOP_ID, loadShopBinding, demoShopBinding } from "../src/lib/plugin/binding";
+import { NotFoundError } from "@intentvisible/client";
 import { loadPlugin } from "../src/lib/plugin/load";
 import { BUYER_INTENTS, OVERVIEW } from "./plugin-fixtures";
 
@@ -50,7 +51,7 @@ describe("createPluginClient", () => {
 
     expect(read.dataMode).toBe("llm_simulated");
     expect(read.payload).toEqual(OVERVIEW);
-    expect(fetchStub).toHaveBeenCalledWith("/plugin-api/v1/plugin/shops/shop_solix_demo/overview");
+    expect(fetchStub).toHaveBeenCalledWith("/plugin-api/v1/plugin/shops/shop_solix_demo/overview", {});
   });
 
   it("reports provider_measured when that is the served mode", async () => {
@@ -165,5 +166,47 @@ describe("loadPlugin — the pages' error normalization", () => {
       expect(result.error.kind).toBe("unavailable");
       expect(result.error.message).toContain("ECONNREFUSED");
     }
+  });
+});
+
+describe("createPluginClient — marketing map", () => {
+  it("reads the marketing map from the shop-scoped route", async () => {
+    const payload = { shop_id: "shop_solix_demo", provenance: "generated_from_kb", data_mode: "llm_simulated", map: {} };
+    const fetchStub = vi.fn().mockResolvedValue(jsonResponse(payload));
+    vi.stubGlobal("fetch", fetchStub);
+
+    const read = await createPluginClient("/plugin-api").marketingMap("shop_solix_demo");
+
+    expect(read.dataMode).toBe("llm_simulated");
+    expect(fetchStub).toHaveBeenCalledWith("/plugin-api/v1/plugin/marketing-map?shop_id=shop_solix_demo", {});
+  });
+
+  it("generates the marketing map with a POST carrying the shop id", async () => {
+    const payload = { shop_id: "shop_solix_demo", provenance: "generated_from_kb", data_mode: "llm_simulated", map: {} };
+    const fetchStub = vi.fn().mockResolvedValue(jsonResponse(payload, { status: 201 }));
+    vi.stubGlobal("fetch", fetchStub);
+
+    const read = await createPluginClient("/plugin-api").generateMarketingMap("shop_solix_demo");
+
+    expect(read.payload).toEqual(payload);
+    expect(fetchStub).toHaveBeenCalledWith("/plugin-api/v1/plugin/marketing-map/generate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ shop_id: "shop_solix_demo" }),
+    });
+  });
+
+  it("maps the API's 404 onto NotFoundError so the page can show the empty state", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { reason: "not_found", detail: "no marketing_map row for shop" } }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+
+    await expect(createPluginClient("/plugin-api").marketingMap("shop_solix_demo")).rejects.toThrow(NotFoundError);
   });
 });

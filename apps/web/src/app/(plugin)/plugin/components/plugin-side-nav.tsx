@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import {
   IconAudit,
   IconLibrary,
+  IconMap,
   IconMatch,
   IconPlan,
   IconSettings,
@@ -32,9 +33,10 @@ export interface SidebarItem {
   icon: ReactNode;
 }
 
-/** The 7-item IA, in menu order. Exported so tests assert it without rendering. */
+/** The 8-item IA, in menu order. Exported so tests assert it without rendering. */
 export const SIDEBAR_ITEMS: SidebarItem[] = [
   { href: "/plugin/library", labelKey: "library", icon: <IconLibrary /> },
+  { href: "/plugin/marketing-map", labelKey: "marketingMap", icon: <IconMap /> },
   { href: "/plugin/audit", labelKey: "audit", icon: <IconAudit /> },
   { href: "/plugin/match", labelKey: "match", icon: <IconMatch /> },
   { href: "/plugin/ai-traffic", labelKey: "intentTraffic", icon: <IconTraffic /> },
