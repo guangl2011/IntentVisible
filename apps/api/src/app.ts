@@ -38,6 +38,10 @@ import {
   registerBrandKnowledgeRoutes,
   type BrandKnowledgeDeps,
 } from "./plugin/brand-knowledge/routes.js";
+import {
+  registerKeywordEnrichmentRoutes,
+  type KeywordEnrichmentDeps,
+} from "./plugin/keyword-enrichment/routes.js";
 
 export interface ApiDeps {
   pipeline: AnalyzePipeline;
@@ -65,6 +69,11 @@ export interface ApiDeps {
    * mounts: site-research KB generation (async), KB upload, GET + reset.
    */
   brandKnowledge?: BrandKnowledgeDeps;
+  /**
+   * When the site-research v2 enrichment surface is composed (a treg.to
+   * token is configured), POST /v1/plugin/research/keywords/enrich mounts.
+   */
+  keywordEnrichment?: KeywordEnrichmentDeps;
 }
 
 const MarketsSchema = z
@@ -189,6 +198,10 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
 
   if (deps.brandKnowledge) {
     registerBrandKnowledgeRoutes(app, deps.brandKnowledge);
+  }
+
+  if (deps.keywordEnrichment) {
+    registerKeywordEnrichmentRoutes(app, deps.keywordEnrichment);
   }
 
   return app;

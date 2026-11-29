@@ -15,7 +15,13 @@
  * fixtures and counted per call (the pay-per-call accounting).
  */
 
-import { ConnectorStubError, PrivateDataRoutingError } from "../errors.js";
+import {
+  ConnectorStubError,
+  PrivateDataRoutingError,
+  TregInvalidResponseError,
+  TregRateLimitedError,
+  TregUnavailableError,
+} from "../errors.js";
 
 /** Public-intel product lines treg.to serves (design §1.2 数据源 #5). */
 export const PUBLIC_INTEL_KINDS = [
@@ -111,4 +117,208 @@ export class DeterministicTregtoStub {
 
 function fixtureKey(request: PublicIntelRequest): string {
   return `${request.kind}::${request.query}`;
+}
+
+
+// ── DataForSEO over treg.to (site-research v2, task todo_e6CtedAg) ─────────
+
+/**
+ * The two DataForSEO endpoints treg.to relays for site-research search-demand
+ * enrichment. Batching limits are the relay's documented caps: keyword volume
+ * takes up to 1000 keywords per call, live organic SERP takes up to 100
+ * keywords per call.
+ */
+export const TREG_DATAFORSEO_VOLUME_URL = "https://treg.to/call/dataforseo.google.keywords.volume";
+export const TREG_DATAFORSEO_SERP_URL = "https://treg.to/call/dataforseo.google.serp.organic";
+export const TREG_VOLUME_MAX_BATCH = 1000;
+export const TREG_SERP_MAX_BATCH = 100;
+
+/** A keyword-volume row: never a fabricated number — absent fields stay undefined. */
+export interface KeywordVolumeEntry {
+  keyword: string;
+  search_volume: number | null;
+  cpc: number | null;
+  /** DataForSEO's 0–1 competition index. */
+  competition: number | null;
+  monthly_history: Array<{ year: number; month: number; volume: number | null }>;
+}
+
+/** One organic SERP result for a keyword — who ranks today, the gap signal. */
+export interface OrganicSerpEntry {
+  position: number;
+  title: string;
+  url: string;
+  snippet: string | null;
+}
+
+/** The volume relay response: one entry per keyword with data, none for the rest. */
+export interface KeywordVolumeResponse {
+  items: KeywordVolumeEntry[];
+}
+
+/** The SERP relay response: one item per requested keyword. */
+export interface OrganicSerpResponse {
+  items: Array<{ keyword: string; results: OrganicSerpEntry[] }>;
+}
+
+export interface TregRequestInit {
+  method: "POST";
+  headers: Record<string, string>;
+  body: string;
+}
+
+export type TregFetchLike = (url: string, init: TregRequestInit) => Promise<Response>;
+
+/**
+ * Real treg.to client for the DataForSEO relay (site-research v2). Shares
+ * the public-intel boundary with the Phase I stub above: every request runs
+ * assertNotMerchantPrivate — keywords are public search terms, and no
+ * merchant tenancy marker may enter the treg.to path. The fetch impl is
+ * injected so tests are deterministic without a network.
+ */
+export class TregDataForSeoClient {
+  constructor(
+    private readonly token: string,
+    private readonly fetchImpl: TregFetchLike = fetch as unknown as TregFetchLike,
+  ) {
+    if (!token) {
+      throw new ConnectorStubError("treg.to client requires a token (pay-per-call)");
+    }
+  }
+
+  /** Search volume, CPC, competition, monthly history — batched. */
+  async fetchKeywordVolume(request: {
+    keywords: string[];
+    location_code?: number;
+    language_code?: string;
+  }): Promise<KeywordVolumeResponse> {
+    const body: Record<string, unknown> = { keywords: request.keywords };
+    if (request.location_code !== undefined) {
+      body.location_code = request.location_code;
+    }
+    if (request.language_code !== undefined) {
+      body.language_code = request.language_code;
+    }
+    return await this.call<KeywordVolumeResponse>(TREG_DATAFORSEO_VOLUME_URL, body, parseVolumeResponse);
+  }
+
+  /** Live organic SERP: the top results per keyword — who ranks today. */
+  async fetchOrganicSerp(request: { keywords: string[] }): Promise<OrganicSerpResponse> {
+    return await this.call<OrganicSerpResponse>(
+      TREG_DATAFORSEO_SERP_URL,
+      { keywords: request.keywords },
+      parseSerpResponse,
+    );
+  }
+
+  private async call<T>(
+    url: string,
+    payload: unknown,
+    parse: (body: unknown) => T,
+  ): Promise<T> {
+    assertNotMerchantPrivate(payload);
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          // Bearer is the documented scheme; the relay also accepts X-Treg-Token.
+          authorization: `Bearer ${this.token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch (cause) {
+      throw new TregUnavailableError(`treg.to unreachable at ${url}: ${String(cause)}`);
+    }
+    if (response.status === 429) {
+      throw new TregRateLimitedError(`treg.to rate-limited the call to ${url}`);
+    }
+    if (!response.ok) {
+      throw new TregUnavailableError(`treg.to returned ${response.status} for ${url}`);
+    }
+    let bodyJson: unknown;
+    try {
+      bodyJson = await response.json();
+    } catch {
+      throw new TregInvalidResponseError(`treg.to returned a non-JSON body for ${url}`);
+    }
+    return parse(bodyJson);
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function optionalNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/** Defensive parse of the volume relay body — a wrong shape is a typed failure. */
+export function parseVolumeResponse(body: unknown): KeywordVolumeResponse {
+  if (!isRecord(body) || !Array.isArray(body.items)) {
+    throw new TregInvalidResponseError("treg.to volume response missing an items array");
+  }
+  const items = body.items.map((raw): KeywordVolumeEntry => {
+    if (!isRecord(raw) || typeof raw.keyword !== "string") {
+      throw new TregInvalidResponseError("treg.to volume item is missing its keyword");
+    }
+    const history = isRecord(raw) && Array.isArray(raw.monthly_history) ? raw.monthly_history : [];
+    return {
+      keyword: raw.keyword,
+      search_volume: optionalNumber(raw.search_volume),
+      cpc: optionalNumber(raw.cpc),
+      competition: optionalNumber(raw.competition),
+      monthly_history: history.map((entry) => {
+        if (!isRecord(entry)) {
+          throw new TregInvalidResponseError("treg.to monthly_history entry is not an object");
+        }
+        return {
+          year: optionalNumber(entry.year) ?? 0,
+          month: optionalNumber(entry.month) ?? 0,
+          volume: optionalNumber(entry.volume),
+        };
+      }),
+    };
+  });
+  return { items };
+}
+
+/** Defensive parse of the SERP relay body. */
+export function parseSerpResponse(body: unknown): OrganicSerpResponse {
+  if (!isRecord(body) || !Array.isArray(body.items)) {
+    throw new TregInvalidResponseError("treg.to SERP response missing an items array");
+  }
+  const items = body.items.map((raw) => {
+    if (!isRecord(raw) || typeof raw.keyword !== "string" || !Array.isArray(raw.results)) {
+      throw new TregInvalidResponseError("treg.to SERP item is missing its keyword or results");
+    }
+    return {
+      keyword: raw.keyword,
+      results: raw.results.map((entry) => {
+        if (
+          !isRecord(entry) ||
+          typeof entry.position !== "number" ||
+          typeof entry.title !== "string" ||
+          typeof entry.url !== "string"
+        ) {
+          throw new TregInvalidResponseError(
+            "treg.to SERP result is missing position, title, or url",
+          );
+        }
+        return {
+          position: entry.position,
+          title: entry.title,
+          url: entry.url,
+          snippet: optionalString(entry.snippet),
+        };
+      }),
+    };
+  });
+  return { items };
 }
