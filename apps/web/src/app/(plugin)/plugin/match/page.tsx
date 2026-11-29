@@ -39,7 +39,7 @@ export default function IntentMatchPage() {
 
   return (
     <>
-      <h1>{t.match.title}</h1>
+      <h1>{t.match.hub.title}</h1>
       <p className="muted">{t.match.intro}</p>
       <div className="iv-module-grid">
         {cards.map((card) => (

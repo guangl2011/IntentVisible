@@ -361,6 +361,7 @@ const en = {
     intro:
       "How a buyer's AI-engine question becomes a product page: scenario and signals through the hard filter to a match score, with the product card backed by the intent library's evidence chain.",
     hub: {
+      title: "Intent Match",
       cards: {
         replays: {
           title: "Intent → Page",
@@ -1107,6 +1108,7 @@ export const zh: Dictionary = {
     title: "意图 → 页面",
     intro: "买家的 AI 提问如何变成商品页：场景与信号经硬过滤到匹配分，商品卡卖点来自意图库的证据链。",
     hub: {
+      title: "意图匹配",
       cards: {
         replays: {
           title: "意图 → 页面",
