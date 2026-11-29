@@ -285,6 +285,78 @@ export const marketingMap = sqliteTable(
 );
 
 /**
+ * Site-visibility prompt sets: one row per materially new prompt set,
+ * highest version wins — the same current-per-shop convention as the
+ * marketing map. Each set pins the marketing map (and through it the KB)
+ * it was derived from, so regeneration against an unchanged map
+ * short-circuits idempotently. The payload is the validated prompt-set
+ * JSON, re-validated by the API layer on write and read.
+ */
+export const visibilityPromptSets = sqliteTable(
+  "visibility_prompt_sets",
+  {
+    /** `vps_<uuid>` — stable id the generate route echoes. */
+    id: text("id").primaryKey(),
+    shopId: text("shop_id").notNull(),
+    /** Monotonic per shop — every materially new set advances it. */
+    version: integer("version").notNull(),
+    /** VISIBILITY_PROMPT_PROVENANCES — the label every response echoes. */
+    provenance: text("provenance").notNull(),
+    /** The marketing map row this set was derived from. */
+    mapId: text("map_id").notNull(),
+    mapVersion: integer("map_version").notNull(),
+    language: text("language").notNull(),
+    /** Validated prompt-set JSON — the prompts with their YAML-export fields. */
+    payload: text("payload").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("visibility_prompt_sets_shop_version_uq").on(table.shopId, table.version),
+    index("visibility_prompt_sets_shop_idx").on(table.shopId),
+  ],
+);
+
+/**
+ * Site-visibility monitoring runs: one row per run job, versioned per
+ * shop. `engines` carries the per-engine support record (supported with
+ * its treg.to tool id, or unsupported with a typed reason); `attempts`
+ * carries every prompt × engine × attempt sample with its raw answer and
+ * parsed fields — a failed engine attempt is `no_data`, never a zero.
+ */
+export const visibilityRuns = sqliteTable(
+  "visibility_runs",
+  {
+    /** `vrn_<uuid>` — stable id the results route cites. */
+    id: text("id").primaryKey(),
+    shopId: text("shop_id").notNull(),
+    /** Monotonic per shop — the run history. */
+    version: integer("version").notNull(),
+    /** The prompt set this run executed. */
+    promptSetId: text("prompt_set_id").notNull(),
+    promptSetVersion: integer("prompt_set_version").notNull(),
+    /** queued | running | complete | failed */
+    status: text("status").notNull(),
+    /** VISIBILITY_RUN_PROVENANCES — the label every response echoes. */
+    provenance: text("provenance").notNull(),
+    /** Per-engine support record JSON. */
+    engines: text("engines").notNull(),
+    /** Per-attempt samples JSON — empty until the runner records them. */
+    attempts: text("attempts").notNull(),
+    /** The monitoring window the numbers in a report cite. */
+    windowStart: text("window_start").notNull(),
+    windowEnd: text("window_end"),
+    /** The brand's own domain, for fl_tSemoW5N brand-domain citation attribution. */
+    brandDomain: text("brand_domain"),
+    error: text("error"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("visibility_runs_shop_version_uq").on(table.shopId, table.version),
+    index("visibility_runs_shop_idx").on(table.shopId),
+  ],
+);
+
+/**
  * Intent Match affiliate visits (scope ④): external traffic the match
  * engine brought, linked to orders through the shared tracking-code
  * system (§2.5 Affiliate Visit → Commission).

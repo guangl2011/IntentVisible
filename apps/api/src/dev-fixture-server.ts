@@ -30,10 +30,18 @@ import {
   MemoryBrandKnowledgeJobStore,
 } from "./plugin/brand-knowledge/store.js";
 import { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-store.js";
-import { TregDataForSeoClient } from "@intentvisible/plugin-logic";
+import { TregDataForSeoClient, TregAiSearchClient } from "@intentvisible/plugin-logic";
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
 import { MarketingMapPipeline } from "./plugin/marketing-map/pipeline.js";
 import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
+import {
+  VisibilityPromptsPipeline,
+  VisibilityRunPipeline,
+} from "./plugin/site-visibility/pipeline.js";
+import {
+  DrizzleVisibilityPromptSetStore,
+  DrizzleVisibilityRunStore,
+} from "./plugin/site-visibility/store.js";
 import { DEMO_SHOP_ID, SEED_AS_OF } from "@intentvisible/plugin-schema/seed";
 import {
   TEST_ACCESS_TOKEN,
@@ -201,6 +209,13 @@ async function main(): Promise<void> {
     clock,
   });
 
+  const marketingMapStore = new DrizzleMarketingMapStore(pluginDb);
+  const marketingMapPipeline = new MarketingMapPipeline({
+    mapStore: marketingMapStore,
+    readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
+    clock,
+  });
+
   const app = buildApp({
     pipeline,
     jobStore,
@@ -231,12 +246,33 @@ async function main(): Promise<void> {
 
     marketingMap: {
       shops: new DrizzlePluginReadStore(pluginDb),
-      pipeline: new MarketingMapPipeline({
-        mapStore: new DrizzleMarketingMapStore(pluginDb),
-        readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
-        clock,
-      }),
+      pipeline: marketingMapPipeline,
     },
+
+    // Site-visibility: prompt generation from the Marketing Map and the
+    // treg.to AI-engine monitoring runner. Mounted like keyword enrichment
+    // — the pay-per-call runner never mounts without a real token.
+    ...(process.env.TREG_TOKEN
+      ? {
+          siteVisibility: {
+            shops: new DrizzlePluginReadStore(pluginDb),
+            promptsPipeline: new VisibilityPromptsPipeline({
+              promptSetStore: new DrizzleVisibilityPromptSetStore(pluginDb),
+              readMarketingMap: (shopId) => marketingMapStore.current(shopId),
+              clock,
+            }),
+            runPipeline: new VisibilityRunPipeline({
+              promptSetStore: new DrizzleVisibilityPromptSetStore(pluginDb),
+              runStore: new DrizzleVisibilityRunStore(pluginDb),
+              treg: new TregAiSearchClient(process.env.TREG_TOKEN),
+              queue: deps.queue,
+              clock,
+            }),
+            promptSetStore: new DrizzleVisibilityPromptSetStore(pluginDb),
+            runStore: new DrizzleVisibilityRunStore(pluginDb),
+          },
+        }
+      : {}),
   });
   registerShopifyRoutes(app, deps);
 

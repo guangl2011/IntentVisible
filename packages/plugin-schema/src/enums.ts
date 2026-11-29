@@ -53,6 +53,16 @@ export const BRAND_KNOWLEDGE_PROVENANCES = ["generated_from_site", "user_uploade
  */
 export const MARKETING_MAP_PROVENANCES = ["generated_from_kb"] as const;
 
+/**
+ * Provenance vocabularies for the site-visibility surface. Prompt sets are
+ * always derived deterministically from the shop's Marketing Map (which is
+ * itself derived from the KB); monitoring results are provider-measured
+ * through treg.to — an engine without data records `no_data`, never a
+ * filled-in value.
+ */
+export const VISIBILITY_PROMPT_PROVENANCES = ["generated_from_kb"] as const;
+export const VISIBILITY_RUN_PROVENANCES = ["treg_measured"] as const;
+
 /** Commission rate bounds locked in design v1.3 (§1.7): 5–20%. */
 export const COMMISSION_RATE_MIN = 0.05;
 export const COMMISSION_RATE_MAX = 0.2;
@@ -67,3 +77,5 @@ export type CommissionStatus = (typeof COMMISSION_STATUSES)[number];
 export type AffiliateChannel = (typeof AFFILIATE_CHANNELS)[number];
 export type BrandKnowledgeProvenance = (typeof BRAND_KNOWLEDGE_PROVENANCES)[number];
 export type MarketingMapProvenance = (typeof MARKETING_MAP_PROVENANCES)[number];
+export type VisibilityPromptProvenance = (typeof VISIBILITY_PROMPT_PROVENANCES)[number];
+export type VisibilityRunProvenance = (typeof VISIBILITY_RUN_PROVENANCES)[number];
