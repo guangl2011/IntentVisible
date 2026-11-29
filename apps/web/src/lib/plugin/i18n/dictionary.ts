@@ -289,6 +289,31 @@ const en = {
     lowStock: "low stock",
     manyToManyNote:
       "Intent ↔ SKU mapping is many-to-many: one SKU can carry several intents and one intent can be matched by several SKUs. Low stock is surfaced to catch search-vs-inventory conflicts early.",
+    inventory: {
+      title: "Product landing pages",
+      intro:
+        "Discovered by site research: the store's product pages, found through sitemaps and internal links — never a URL-pattern guess. Classification carries its evidence; pages the evidence cannot support stay uncertain.",
+      run: "Run site research",
+      running: "Crawling…",
+      rerun: "Re-run site research",
+      empty: {
+        title: "No product inventory yet.",
+        hint: "Run site research to crawl the store and inventory its product landing pages.",
+        why: "Nothing is listed before a crawl has actually run — an empty list here means not-yet-researched, never zero products.",
+      },
+      headers: { url: "Page", title: "Title", classification: "Classification", evidence: "Evidence" },
+      platformLabel: "Platform",
+      versionLabel: (version: number) => `Run v${version}`,
+      provenanceLabel: "Provenance",
+      crawlMeasured: "crawl_measured",
+      heuristic: "heuristic",
+      classification: {
+        productLandingPage: "product landing page",
+        likelyProduct: "likely product",
+        collectionOrOther: "collection or other",
+        uncertain: "uncertain",
+      },
+    },
   },
 
   attribution: {
@@ -1070,6 +1095,31 @@ export const zh: Dictionary = {
     inStock: "有货",
     lowStock: "库存偏低",
     manyToManyNote: "意图 ↔ SKU 是多对多映射：一个 SKU 可承载多个意图，一个意图也可由多个 SKU 匹配。库存偏低会提前暴露，避免搜索与库存冲突。",
+    inventory: {
+      title: "商品落地页",
+      intro:
+        "由站点研究发现：通过站点地图与站内链接找到店铺的商品页——绝不靠 URL 模式猜测。分类附带证据；证据不足的页面保持“不确定”。",
+      run: "运行站点研究",
+      running: "正在抓取…",
+      rerun: "重新运行站点研究",
+      empty: {
+        title: "还没有商品清单。",
+        hint: "运行站点研究，抓取店铺并盘点其商品落地页。",
+        why: "抓取真正运行之前，这里不会列出任何内容——列表为空只表示尚未研究，绝不表示商品数为零。",
+      },
+      headers: { url: "页面", title: "标题", classification: "分类", evidence: "证据" },
+      platformLabel: "平台",
+      versionLabel: (version: number) => `第 ${version} 次运行`,
+      provenanceLabel: "来源",
+      crawlMeasured: "crawl_measured（实测）",
+      heuristic: "heuristic（启发）",
+      classification: {
+        productLandingPage: "商品落地页",
+        likelyProduct: "疑似商品页",
+        collectionOrOther: "集合页或其他",
+        uncertain: "不确定",
+      },
+    },
   },
 
   attribution: {

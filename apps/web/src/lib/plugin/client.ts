@@ -20,6 +20,7 @@ import type {
   MarketingMapResponse,
   MatchPayload,
   OverviewPayload,
+  ProductInventoryPayload,
   RunDataMode,
 } from "./types";
 
@@ -41,6 +42,10 @@ export interface PluginApiClient {
   marketingMap(shopId: string): Promise<PluginRead<MarketingMapResponse>>;
   /** Regenerates the Marketing Map from the shop's Brand Knowledge base. */
   generateMarketingMap(shopId: string): Promise<PluginRead<MarketingMapResponse>>;
+  /** The shop's latest product landing-page inventory run (GET), if any. */
+  productInventory(shopId: string): Promise<PluginRead<ProductInventoryPayload>>;
+  /** Runs a new product landing-page inventory crawl (POST). */
+  generateProductInventory(shopId: string): Promise<PluginRead<ProductInventoryPayload>>;
 }
 
 interface ErrorEnvelope {
@@ -105,6 +110,13 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
     match: (shopId) => get<MatchPayload>(`/v1/plugin/shops/${shopId}/match`)(),
     commission: (shopId) => get<CommissionLedgerPayload>(`/v1/plugin/shops/${shopId}/commission`)(),
     marketingMap: (shopId) => get<MarketingMapResponse>(`/v1/plugin/marketing-map?shop_id=${shopId}`)(),
+    productInventory: (shopId) => get<ProductInventoryPayload>(`/v1/plugin/products/inventory?shop_id=${shopId}`)(),
+    generateProductInventory: (shopId) =>
+      pluginFetch<ProductInventoryPayload>(baseUrl, "/v1/plugin/products/inventory", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ shop_id: shopId }),
+      }),
     generateMarketingMap: (shopId) => {
       const post = (path: string, body: unknown) =>
         pluginFetch<MarketingMapResponse>(baseUrl, path, {

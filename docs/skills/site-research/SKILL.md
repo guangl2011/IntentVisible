@@ -184,6 +184,86 @@ error: `treg_unavailable` (relay unreachable, auth rejected, or 5xx),
 `treg_invalid_response` (relay answered but the body broke the contract),
 `treg_rate_limited` (HTTP 429 — wait, then retry).
 
+### Product landing-page inventory
+
+The discovery step that feeds Product & SKU management: it enumerates the
+merchant's product landing pages through the same robots-aware bounded
+crawl as the KB generation — sitemap files first (robots.txt `Sitemap:`
+declarations, one index-expansion level), then same-host internal links
+from every fetched page. Never a hardcoded `/products/` glob.
+
+**Platform-aware classification.** The run detects the storefront platform
+from evidence — response headers (`x-shopid`), CDN/script markers
+(`cdn.shopify.com`, BigCommerce Stencil, `wp-content`/`woocommerce`,
+Shopline bundles) — and records it as the run's platform. Platform-specific
+URL patterns (`/products/` on Shopify, `/product/` on
+WooCommerce/WordPress) are trusted only after the platform is confirmed
+from markers; on an unknown platform the classification falls back to
+schema.org `Product` markup and add-to-cart affordances. Every page
+carries its classification evidence with a per-evidence provenance label:
+`crawl_measured` (markers, structured data, cart affordances — read off
+the fetched page) or `heuristic` (path patterns, sitemap section
+membership — inferred).
+
+### POST /v1/plugin/products/inventory
+
+Request: `{"shop_id": "..."}` → `201`:
+
+```json
+{
+  "run_id": "pinv_...",
+  "shop_id": "...",
+  "version": 1,
+  "site_url": "https://...",
+  "page_count": 3,
+  "provenance": "site_crawl",
+  "platform": "shopify | bigcommerce | woocommerce | wordpress | shopline | unknown",
+  "robots": {"rootAllowed": true, "sitemaps": ["https://.../sitemap_index.xml"]},
+  "created_at": "...",
+  "pages": [
+    {
+      "url": "https://.../products/s2000",
+      "title": "S2000 Portable Power Station — ...",
+      "platform": "shopify",
+      "classification": "product_landing_page | likely_product | collection_or_other | uncertain",
+      "provenance": "crawl_measured | heuristic",
+      "evidence": [
+        {"kind": "schema_org_product", "detail": "...", "provenance": "crawl_measured"}
+      ]
+    }
+  ]
+}
+```
+
+Classification discipline — never guess:
+
+- `product_landing_page` — corroborated: two independent content signals
+  (schema.org Product, add-to-cart), or one content signal plus a
+  platform-confirmed product path pattern or a products-sitemap listing.
+- `likely_product` — exactly one signal class; recorded with its evidence.
+- `collection_or_other` — a collection/category path pattern on a
+  confirmed platform.
+- `uncertain` — the evidence supports nothing more; the page is listed
+  with whatever evidence was found (often just the platform marker), never
+  dropped and never guessed into a product bucket.
+
+Each run is persisted via Drizzle and versioned per shop (highest version
+wins, like the keyword enrichment runs) so downstream consumers read
+stable, versioned data.
+
+### GET /v1/plugin/products/inventory?shop_id=...
+
+Returns the latest persisted run (same body shape as the POST response);
+`404 not_found` with a "no product inventory" detail before the first
+run — the conservative empty state, never a fabricated inventory.
+
+Inventory-specific typed errors:
+
+| Reason | Meaning |
+|---|---|
+| `crawl_robots_disallowed` (HTTP 403) | The site's robots.txt denied the seed crawl — do NOT work around it |
+| `crawl_unreachable` (HTTP 502) | The crawl could not complete |
+
 ### Typed errors
 
 Every error is `{"error":{"reason","detail"}}` — never a bare 500.
@@ -201,6 +281,8 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
 | `treg_unavailable` | The treg.to relay was unreachable, rejected the token, or returned a 5xx (HTTP 502) |
 | `treg_invalid_response` | treg.to answered 2xx but the body broke the relay contract (HTTP 502) |
 | `treg_rate_limited` | treg.to returned 429 — wait, then retry (HTTP 429) |
+| `crawl_robots_disallowed` | The product-inventory crawl was denied by robots.txt (HTTP 403) — do NOT work around it |
+| `crawl_unreachable` | The product-inventory crawl could not complete (HTTP 502) |
 | `internal_error` | Bug — report it with the detail |
 
 ## Procedure
@@ -235,7 +317,15 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
    competitive evidence base for PSI modeling and priority scoring;
    keywords without data are `no_data` — carry that forward as
    "unmeasured", never as zero demand.
-7. **AI visibility baseline (labeled procedure step, not a measurement
+7. **Enumerate the product landing-page inventory (v2).** When Product &
+   SKU management (or the site-intent matcher) needs the merchant's
+   product pages, run `POST /v1/plugin/products/inventory` and read the
+   result back through the GET route. Treat the classification as
+   advisory-but-evidenced: `product_landing_page` and `likely_product`
+   pages feed product-level work; `uncertain` pages are listed with their
+   evidence and may need a human look — never silently drop them, and
+   never promote them to product pages without new evidence.
+8. **AI visibility baseline (labeled procedure step, not a measurement
    API).** Where a baseline is wanted, run 10 cold-start prompts (no
    prior conversation) across ChatGPT Search, Perplexity, Google AI
    Overviews, and Gemini and record which sources each answer cites.

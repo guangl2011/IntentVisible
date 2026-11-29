@@ -50,6 +50,10 @@ import {
   registerVisibilityRoutes,
   type VisibilityDeps,
 } from "./plugin/site-visibility/routes.js";
+import {
+  registerProductInventoryRoutes,
+  type ProductInventoryDeps,
+} from "./plugin/product-inventory/routes.js";
 
 export interface ApiDeps {
   pipeline: AnalyzePipeline;
@@ -97,6 +101,15 @@ export interface ApiDeps {
    * measured results, and the site-visibility-report.md generator.
    */
   siteVisibility?: VisibilityDeps;
+
+  /**
+   * When the Product & SKU inventory surface is composed, the
+   * /v1/plugin/products/inventory pair mounts: a robots-aware bounded
+   * crawl (sitemap + internal-link discovery) that classifies each
+   * discovered landing page conservatively and persists the run
+   * versioned per shop, plus the GET read for the latest run.
+   */
+  productInventory?: ProductInventoryDeps;
 }
 
 const MarketsSchema = z
@@ -228,6 +241,10 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
 
   if (deps.siteVisibility) {
     registerVisibilityRoutes(app, deps.siteVisibility);
+  }
+
+  if (deps.productInventory) {
+    registerProductInventoryRoutes(app, deps.productInventory);
   }
 
   if (deps.keywordEnrichment) {

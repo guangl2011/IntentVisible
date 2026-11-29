@@ -100,6 +100,49 @@ export { MarketingMapPipeline, mapContentKey, type MarketingMapPipelineDeps } fr
 export { DrizzleMarketingMapStore, type MarketingMapEntry, type MarketingMapStore } from "./plugin/marketing-map/store.js";
 export { registerMarketingMapRoutes, type MarketingMapDeps } from "./plugin/marketing-map/routes.js";
 export {
+  RobotsAwareInventoryCrawler,
+  DEFAULT_INVENTORY_CRAWLER_OPTIONS,
+  extractSitemapLocs,
+  isSitemapIndex,
+  type InventoryCrawlerDeps,
+  type InventoryCrawlerOptions,
+} from "./plugin/product-inventory/crawler.js";
+export {
+  buildInventoryPages,
+  classifyPage,
+  detectPagePlatform,
+  detectSitePlatform,
+  extractTitle,
+  hasAddToCartAffordance,
+  hasSchemaOrgProduct,
+} from "./plugin/product-inventory/classify.js";
+export {
+  DrizzleProductInventoryStore,
+  type ProductInventoryStore,
+} from "./plugin/product-inventory/store.js";
+export {
+  registerProductInventoryRoutes,
+  type ProductInventoryDeps,
+} from "./plugin/product-inventory/routes.js";
+export type {
+  ClassificationEvidence,
+  CrawledPage,
+  InventoryCrawlResult,
+  InventoryPage,
+  InventoryPlatform,
+  PageClassification,
+  PageProvenance,
+  ProductInventoryCrawler,
+  ProductInventoryErrorBody,
+  ProductInventoryErrorReason,
+  ProductInventoryRun,
+} from "./plugin/product-inventory/types.js";
+export {
+  PAGE_CLASSIFICATIONS,
+  PAGE_PROVENANCES,
+  PRODUCT_INVENTORY_PROVENANCE,
+} from "./plugin/product-inventory/types.js";
+export {
   MarketingMapGraphSchema,
   deriveOptimizationStatus,
   type MarketingMapGraph,
