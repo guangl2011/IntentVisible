@@ -545,3 +545,83 @@ test("marketing map: empty state → generate from the seeded KB → three colum
   await expect(page.getByTestId("mm-column-unit")).toHaveCount(0);
   await expect(page.getByTestId("mm-column-intent").locator(".mm-column-head")).toHaveText("Search Intent");
 });
+
+test("site-intent: seeded map + inventory → run match → matched and unmatched render on both surfaces", async ({ page, request }) => {
+  test.setTimeout(180_000);
+
+  // A KB whose Products section yields TWO map intents: the S2000
+  // intent's need terms overlap the inventory's product page
+  // observations (title, URL path, schema.org evidence) — it matches;
+  // the accessories intent shares nothing with any inventoried page —
+  // it must surface as the explicit unmatched state, never a forced
+  // match. Upload replaces any earlier KB (a reused fixture server may
+  // 409; either way a KB is in place).
+  const kbMarkdown = [
+    "# Brand Profile",
+    "Solix Demo — portable power stations for camping and home backup.",
+    "",
+    "## Audiences",
+    "- RV boondocker — runs a 12V fridge off a portable power station overnight; watches capacity and recharge flexibility.",
+    "- Emergency-prep homeowner — keeps essentials powered during outages.",
+    "",
+    "## Products & Offerings",
+    "- S2000 portable power station — 12V fridge runtime for multi-day trips (evidence: https://solix-demo.example.com/products/s2000).",
+    "- Solar panel accessories — panels and charge controllers for recharging off-grid.",
+    "",
+    "## Positioning",
+    "- Verified capacity and runtime math, not marketing watt-hours.",
+    "",
+    "## Key Constraints",
+    "- Wh capacity must cover 10+ hours of compressor cycling.",
+  ].join("\n");
+  const upload = await request.post("http://127.0.0.1:4310/v1/plugin/brand-knowledge/upload", {
+    data: { shop_id: "shop_solix_demo", filename: "brand-knowledge.md", content: kbMarkdown },
+  });
+  expect([201, 409]).toContain(upload.status());
+
+  // The inventory must exist before matching — run it through the real
+  // fixture-crawler route (409 on a reused server that already has one).
+  const inventory = await request.post("http://127.0.0.1:4310/v1/plugin/products/inventory", {
+    data: { shop_id: "shop_solix_demo" },
+  });
+  expect([201, 409]).toContain(inventory.status());
+
+  await login(page);
+  await page.goto("/plugin/marketing-map");
+  // Empty state until a map exists; generate from the seeded KB. On a
+  // reused fixture server the map may already be generated.
+  const empty = page.getByTestId("marketing-map-empty");
+  if (await empty.isVisible()) {
+    await page.getByTestId("marketing-map-generate").click();
+  }
+  await expect(page.getByTestId("marketing-map-board")).toBeVisible();
+
+  // Regenerate the map from the just-uploaded KB, then run the match.
+  await page.getByTestId("marketing-map-regenerate").click();
+  await expect(page.getByTestId("marketing-map-board")).toBeVisible();
+  await page.getByTestId("site-intent-run").click();
+
+  // Matched intent: the board card shows ranked landing pages with
+  // evidence rationale — the S2000 intent matches its product page.
+  const matchedCard = page.getByTestId("intent-matches-int_s2000-portable-power-station");
+  await expect(matchedCard).toContainText("Matched landing pages");
+  await expect(matchedCard.locator('a[href*="s2000-portable-power-station"]')).toBeVisible();
+  await expect(matchedCard).toContainText("Product alignment");
+  await expect(matchedCard).toContainText("Persona fit");
+  await expect(matchedCard).toContainText("Scenario fit");
+
+  // Unmatched intent: the accessories intent has no matching page —
+  // an explicit optimization gap, never a forced match, no page links.
+  const unmatchedCard = page.getByTestId("intent-matches-int_solar-panel-accessories");
+  await expect(unmatchedCard).toContainText("no matching page");
+  await expect(unmatchedCard.locator("a[href^='http']")).toHaveCount(0);
+
+  // The products surface reads the same run: the S2000 page shows its
+  // matched intent; the unmatched intent appears once in the summary.
+  await page.goto("/plugin/products");
+  await expect(page.getByTestId("product-inventory-table")).toBeVisible();
+  await expect(
+    page.getByTestId("page-matched-intents-https://solix-demo.myshopify.com/products/s2000-portable-power-station"),
+  ).toContainText("S2000 portable power station");
+  await expect(page.getByTestId("unmatched-intents")).toContainText("1 search intent(s)");
+});
