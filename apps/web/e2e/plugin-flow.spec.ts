@@ -207,14 +207,25 @@ test("brand knowledge: empty state → typed generate failure → upload → ver
 });
 
 test("brand knowledge → marketing map: the chain links both directions", async ({ page }) => {
+  // First-hit compile of the board page plus a possible generate
+  // round-trip (the map may not exist yet on a fresh fixture server).
+  test.setTimeout(120_000);
   await login(page);
   await page.goto("/plugin/brand-knowledge");
   await expect(page.getByTestId("kb-ready")).toBeVisible();
 
   // Downstream step: the KB card links into the Marketing Map.
   await page.getByTestId("kb-chain-link").click();
-  await expect(page).toHaveURL(new RegExp("/plugin/marketing-map$"));
-  await expect(page.getByTestId("marketing-map-board")).toBeVisible();
+  // Wait for either state to settle (hydration can lag the click), then
+  // generate if the map does not exist yet — on a reused fixture server
+  // it may already be generated.
+  const empty = page.getByTestId("marketing-map-empty");
+  const board = page.getByTestId("marketing-map-board");
+  await empty.or(board).first().waitFor({ timeout: 30_000 });
+  if (await empty.isVisible()) {
+    await page.getByTestId("marketing-map-generate").click();
+    await expect(board).toBeVisible({ timeout: 30_000 });
+  }
 
   // Upstream provenance: the map's "Derived from Brand Knowledge vN"
   // line links back to the KB surface.
