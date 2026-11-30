@@ -210,3 +210,102 @@ describe("createPluginClient — marketing map", () => {
     await expect(createPluginClient("/plugin-api").marketingMap("shop_solix_demo")).rejects.toThrow(NotFoundError);
   });
 });
+
+describe("createPluginClient — brand knowledge", () => {
+  const KB_STATE = {
+    shop_id: "shop_solix_demo",
+    status: "ready",
+    provenance: "generated_from_site",
+    kb: {
+      id: "kb_01",
+      version: 3,
+      provenance: "generated_from_site",
+      source: "https://solix-demo.myshopify.com",
+      char_count: 4812,
+      created_at: "2026-11-29T12:00:00.000Z",
+    },
+    markdown: "# Brand Profile",
+    job: null,
+  };
+
+  it("reads the KB state from the shop-scoped route", async () => {
+    const fetchStub = vi.fn().mockResolvedValue(jsonResponse(KB_STATE));
+    vi.stubGlobal("fetch", fetchStub);
+
+    const read = await createPluginClient("/plugin-api").brandKnowledge("shop_solix_demo");
+
+    expect(read.dataMode).toBe("llm_simulated");
+    expect(read.payload).toEqual(KB_STATE);
+    expect(fetchStub).toHaveBeenCalledWith("/plugin-api/v1/plugin/brand-knowledge?shop_id=shop_solix_demo", {});
+  });
+
+  it("starts generation with a POST and surfaces the 202 job record", async () => {
+    const payload = { job_id: "job_1", shop_id: "shop_solix_demo", status: "queued" };
+    const fetchStub = vi.fn().mockResolvedValue(jsonResponse(payload, { status: 202 }));
+    vi.stubGlobal("fetch", fetchStub);
+
+    const read = await createPluginClient("/plugin-api").generateBrandKnowledge("shop_solix_demo");
+
+    expect(read.payload.status).toBe("queued");
+    expect(fetchStub).toHaveBeenCalledWith("/plugin-api/v1/plugin/brand-knowledge/generate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ shop_id: "shop_solix_demo" }),
+    });
+  });
+
+  it("uploads KB content as a UTF-8 JSON string and returns the new versioned KB", async () => {
+    const payload = {
+      shop_id: "shop_solix_demo",
+      provenance: "user_uploaded",
+      kb: { id: "kb_02", version: 4, provenance: "user_uploaded", source: "kb.md", char_count: 12, created_at: "2026-11-30T00:00:00.000Z" },
+      markdown: "# Uploaded",
+    };
+    const fetchStub = vi.fn().mockResolvedValue(jsonResponse(payload, { status: 201 }));
+    vi.stubGlobal("fetch", fetchStub);
+
+    const read = await createPluginClient("/plugin-api").uploadBrandKnowledge("shop_solix_demo", {
+      filename: "kb.md",
+      content: "# Uploaded",
+    });
+
+    expect(read.payload.kb.provenance).toBe("user_uploaded");
+    expect(read.payload.kb.version).toBe(4);
+    expect(fetchStub).toHaveBeenCalledWith("/plugin-api/v1/plugin/brand-knowledge/upload", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ shop_id: "shop_solix_demo", filename: "kb.md", content: "# Uploaded" }),
+    });
+  });
+
+  it("resets the KB with DELETE against the shop-scoped route", async () => {
+    const payload = { shop_id: "shop_solix_demo", deleted: true, versions_removed: 3 };
+    const fetchStub = vi.fn().mockResolvedValue(jsonResponse(payload));
+    vi.stubGlobal("fetch", fetchStub);
+
+    const read = await createPluginClient("/plugin-api").resetBrandKnowledge("shop_solix_demo");
+
+    expect(read.payload.versions_removed).toBe(3);
+    expect(fetchStub).toHaveBeenCalledWith("/plugin-api/v1/plugin/brand-knowledge?shop_id=shop_solix_demo", {
+      method: "DELETE",
+    });
+  });
+
+  it("surfaces the typed write-conflict envelope (per-shop 409) instead of swallowing it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse(
+          { error: { reason: "generation_in_progress", detail: "job job_1 still holds the write path" } },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    await expect(createPluginClient("/plugin-api").generateBrandKnowledge("shop_solix_demo")).rejects.toMatchObject({
+      name: "UnexpectedStatusError",
+      status: 409,
+      message: expect.stringContaining("generation_in_progress"),
+    });
+  });
+});

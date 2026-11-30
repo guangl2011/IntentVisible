@@ -43,38 +43,6 @@ export function ScoreRing({ score, label }: { score: number; label: string }) {
   );
 }
 
-/** One terminal-style step in the Site Research pipeline (§2.9 pattern 1). */
-export interface PipelineStep {
-  script: string;
-  title: string;
-  output: string;
-}
-
-/** Terminal-style step pipeline — the Site Research progress display. */
-export function TerminalPipeline({ steps, done }: { steps: PipelineStep[]; done: string }) {
-  return (
-    <div className="terminal-pipeline" data-testid="terminal-pipeline">
-      {steps.map((step, index) => (
-        <div key={step.script} className="terminal-step">
-          <p className="terminal-step-title">
-            {index + 1}. {step.title}
-          </p>
-          <pre className="terminal-window">
-            <code>
-              <span className="terminal-prompt">$</span> {step.script}
-              {"\n"}
-              {step.output}
-              {"\n"}
-              <span className="terminal-ok">✓ complete</span>
-            </code>
-          </pre>
-        </div>
-      ))}
-      <p className="terminal-done">{done}</p>
-    </div>
-  );
-}
-
 export type HealthSubKey = "coverage" | "readiness" | "dataHealth";
 
 /** Gauge sub-score resolved per dictionary key; score + link stay data. */

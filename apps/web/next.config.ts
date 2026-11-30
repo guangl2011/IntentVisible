@@ -47,6 +47,17 @@ const nextConfig: NextConfig = {
     }
     return rewrites;
   },
+  async redirects() {
+    // The Site Research page became Brand Knowledge (the real KB surface);
+    // the old route redirects so bookmarks and skill links keep working.
+    return [
+      {
+        source: "/plugin/site-research",
+        destination: "/plugin/brand-knowledge",
+        permanent: false,
+      },
+    ];
+  },
 };
 
 export default nextConfig;

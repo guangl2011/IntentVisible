@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { ErrorPanel, LoadingPanel } from "../../../(dashboard)/components/panels";
 import type { Dictionary } from "../../../../lib/plugin/i18n/dictionary";
 import type { LoadResult } from "../../../../lib/plugin/load";
@@ -70,7 +72,17 @@ export function MarketingMapView({
         <>
           <div className="card" data-testid="marketing-map-controls">
             <SimulatedLabel what={t.marketingMap.title} />
-            <p className="muted">{t.marketingMap.provenanceNote(map.map_version, map.kb_version)}</p>
+            {/* The provenance line is itself the chain link: the map is
+                derived from the KB, and this opens the KB surface where
+                Regenerate picks up the latest version. */}
+            <Link
+              href="/plugin/brand-knowledge"
+              className="muted"
+              data-testid="kb-provenance-link"
+              title={t.marketingMap.provenanceLinkTitle}
+            >
+              {t.marketingMap.provenanceNote(map.map_version, map.kb_version)}
+            </Link>
             {generateError !== null ? <ErrorPanel message={generateError} /> : null}
             <button
               type="button"

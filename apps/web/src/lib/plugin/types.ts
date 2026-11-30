@@ -359,3 +359,80 @@ export interface SiteIntentResponse {
   provenance: "generated";
   run: SiteIntentRunPayload;
 }
+
+
+/**
+ * Brand Knowledge wire shapes (mirror apps/api/src/plugin/brand-knowledge/
+ * routes.ts — web must not import from the api app). Provenance is the
+ * API's closed vocabulary: the KB came from evidence-first site research
+ * or from a merchant upload, and the label always rides the payload.
+ */
+
+export type BrandKnowledgeProvenance = "generated_from_site" | "user_uploaded";
+
+
+/** The typed failure vocabulary the KB surface fails with — never a silent error. */
+export type BrandKnowledgeFailureReason =
+  | "fetch_robots_disallowed"
+  | "fetch_unreachable"
+  | "extraction_empty"
+  | "no_evidence"
+  | "llm_unavailable"
+  | "llm_invalid_output"
+  | "generation_empty"
+  | "invalid_request"
+  | "not_found"
+  | "internal_error"
+  | "generation_in_progress";
+
+export type BrandKnowledgeJobStatus = "queued" | "fetching" | "generating" | "complete" | "failed";
+
+
+
+export interface BrandKnowledgeJobPayload {
+  job_id: string;
+  status: BrandKnowledgeJobStatus;
+  error: { reason: BrandKnowledgeFailureReason; detail: string } | null;
+}
+
+/** Metadata for the current KB row — provenance always included. */
+export interface BrandKnowledgeKbMetadata {
+  id: string;
+  version: number;
+  provenance: BrandKnowledgeProvenance;
+  source: string;
+  char_count: number;
+  created_at: string;
+}
+
+/** The GET /v1/plugin/brand-knowledge response body. */
+export interface BrandKnowledgeStateResponse {
+  shop_id: string;
+  status: "generating" | "ready" | "missing";
+  provenance: BrandKnowledgeProvenance | null;
+  kb: BrandKnowledgeKbMetadata | null;
+  markdown: string | null;
+  job: BrandKnowledgeJobPayload | null;
+}
+
+/** The POST /v1/plugin/brand-knowledge/upload response body. */
+export interface BrandKnowledgeUploadResponse {
+  shop_id: string;
+  provenance: BrandKnowledgeProvenance;
+  kb: BrandKnowledgeKbMetadata;
+  markdown: string;
+}
+
+/** The POST /v1/plugin/brand-knowledge/generate 202 body. */
+export interface BrandKnowledgeJobResponse {
+  job_id: string;
+  shop_id: string;
+  status: BrandKnowledgeJobStatus;
+}
+
+/** The DELETE /v1/plugin/brand-knowledge reset body. */
+export interface BrandKnowledgeResetResponse {
+  shop_id: string;
+  deleted: true;
+  versions_removed: number;
+}
