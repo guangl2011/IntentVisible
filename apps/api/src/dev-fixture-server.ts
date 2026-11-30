@@ -267,6 +267,10 @@ async function main(): Promise<void> {
 
   const marketingMapStore = new DrizzleMarketingMapStore(pluginDb);
   const productInventoryStore = new DrizzleProductInventoryStore(pluginDb);
+  // Shared visibility stores: the site-visibility pipelines (when the treg
+  // token is configured) and the site-audit report read over the same rows.
+  const visibilityPromptSetStore = new DrizzleVisibilityPromptSetStore(pluginDb);
+  const visibilityRunStore = new DrizzleVisibilityRunStore(pluginDb);
   const marketingMapPipeline = new MarketingMapPipeline({
     mapStore: marketingMapStore,
     readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
@@ -336,22 +340,33 @@ async function main(): Promise<void> {
           siteVisibility: {
             shops: new DrizzlePluginReadStore(pluginDb),
             promptsPipeline: new VisibilityPromptsPipeline({
-              promptSetStore: new DrizzleVisibilityPromptSetStore(pluginDb),
+              promptSetStore: visibilityPromptSetStore,
               readMarketingMap: (shopId) => marketingMapStore.current(shopId),
               clock,
             }),
             runPipeline: new VisibilityRunPipeline({
-              promptSetStore: new DrizzleVisibilityPromptSetStore(pluginDb),
-              runStore: new DrizzleVisibilityRunStore(pluginDb),
+              promptSetStore: visibilityPromptSetStore,
+              runStore: visibilityRunStore,
               treg: new TregAiSearchClient(process.env.TREG_TOKEN),
               queue: deps.queue,
               clock,
             }),
-            promptSetStore: new DrizzleVisibilityPromptSetStore(pluginDb),
-            runStore: new DrizzleVisibilityRunStore(pluginDb),
+            promptSetStore: visibilityPromptSetStore,
+            runStore: visibilityRunStore,
           },
         }
       : {}),
+
+    // Site-audit: the §00–§11 GEO report read over the same visibility
+    // monitoring rows and the Marketing Map. Read-only and free — it mounts
+    // unconditionally; sections without a completed run render no_data.
+    siteAudit: {
+      shops: new DrizzlePluginReadStore(pluginDb),
+      runStore: visibilityRunStore,
+      promptSetStore: visibilityPromptSetStore,
+      readMarketingMap: (shopId) => marketingMapStore.current(shopId),
+      nowIso: () => clock.isoNow(),
+    },
   });
   registerShopifyRoutes(app, deps);
 

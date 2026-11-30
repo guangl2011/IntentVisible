@@ -436,3 +436,209 @@ export interface BrandKnowledgeResetResponse {
   deleted: true;
   versions_removed: number;
 }
+
+/*
+ * Site Audit (task todo_k5QzZwrY): the §00–§11 GEO audit report the
+ * /v1/plugin/site-audit route serves — a structural mirror of the API
+ * surface type (apps/api/src/plugin/site-audit/types.ts), kept in the
+ * snake_case wire shape like every other payload mirror here. The
+ * provenance discipline carries over verbatim: sections and fields with
+ * no measured or KB-derived source are explicit `no_data`, never zeros.
+ */
+
+export type AuditProvenance = "measured" | "simulated" | "generated_from_kb" | "no_data";
+
+export type AuditSectionStatus = "ok" | "no_data";
+
+export interface SiteAuditCoverSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  shop_id: string;
+  brand: string | null;
+  market: string | null;
+  round_label: string | null;
+  run_version: number | null;
+  window_start: string | null;
+  window_end: string | null;
+  engines: string[];
+  prompt_count: number | null;
+  sample_replies: string | null;
+  data_mode: string | null;
+}
+
+export interface SiteAuditExecutiveSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  overall_visibility_pct: number | null;
+  market_rank: number | null;
+  brand_count: number | null;
+  competitor_count: number | null;
+  leader_gap_pp: number | null;
+  sentiment_index: number | null;
+  prompt_count: number | null;
+  answer_count: number | null;
+  distinct_citation_domains: number | null;
+}
+
+export interface SiteAuditScopeSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  optimization_units: null;
+  tracked_prompt_count: number | null;
+  platform_count: number | null;
+  topic_count: number | null;
+  engines: string[];
+  note: string | null;
+}
+
+export interface SiteAuditMarketContextSection {
+  status: "no_data";
+  provenance: "no_data";
+  reason: string;
+}
+
+export interface SiteAuditPersona {
+  persona_id: string;
+  name: string;
+  core_role: string;
+  anxiety: string | null;
+  price_sensitivity: string | null;
+  age_profile: null;
+  example_prompts: string[];
+  opportunity_note: null;
+}
+
+export interface SiteAuditPersonasSection {
+  status: AuditSectionStatus;
+  provenance: "generated_from_kb" | "no_data";
+  personas: SiteAuditPersona[];
+}
+
+export interface SiteAuditTopic {
+  intent_id: string;
+  topic: string;
+  representative_prompts: string[];
+}
+
+export interface SiteAuditTopicsSection {
+  status: AuditSectionStatus;
+  provenance: "generated_from_kb" | "no_data";
+  topics: SiteAuditTopic[];
+}
+
+export interface SiteAuditBrandRow {
+  brand: string;
+  visibility_pct: number | null;
+  is_own_brand: boolean;
+}
+
+export interface SiteAuditCompetitionSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  ranking: SiteAuditBrandRow[];
+  tiers: {
+    t1: SiteAuditBrandRow[];
+    t2: SiteAuditBrandRow[];
+    t3: SiteAuditBrandRow[];
+  };
+}
+
+export interface SiteAuditPlatformRow {
+  engine: string;
+  engine_status: "measured" | "no_data";
+  brand_visibility_pct: number | null;
+  competitors: Array<{ competitor: string; visibility_pct: number | null }>;
+}
+
+export interface SiteAuditPlatformsSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  matrix: SiteAuditPlatformRow[];
+}
+
+export interface SiteAuditPerceptionSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  brand_sentiment_index: number | null;
+  distribution: { positive: number | null; neutral: number | null; negative: number | null };
+  competitors: Array<{ competitor: string; sentiment_index: null; state: "unmentioned_blank" }>;
+}
+
+export interface SiteAuditCitationRow {
+  rank: number;
+  domain: string;
+  share_pct: number;
+  citations: number;
+  attribute: null;
+}
+
+export interface SiteAuditCitationsSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  top_domains: SiteAuditCitationRow[];
+  top_domain_share_pct: number | null;
+  top10_share_pct: number | null;
+  insight: null;
+}
+
+export interface SiteAuditPriorityTopic {
+  intent_id: string;
+  topic: string;
+  grade: "S" | "A" | "B" | null;
+  topic_visibility_pct: number | null;
+  visibility_gap_pct: number | null;
+  evidence: {
+    demand: null;
+    business_fit: string | null;
+    visibility_gap: string | null;
+  };
+  sample_prompt_ids: string[];
+}
+
+export interface SiteAuditPrioritiesSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  factors: {
+    demand: { provenance: "no_data"; note: string };
+    business_fit: { provenance: "generated_from_kb" | "no_data"; note: string };
+    visibility_gap: { provenance: "measured" | "no_data"; note: string };
+  };
+  weighted_visibility_total: null;
+  topics: SiteAuditPriorityTopic[];
+}
+
+export interface SiteAuditActionCard {
+  code: "P0" | "P1" | "P2";
+  name: string;
+  actions: string[];
+  evidence: string[];
+  impact: "high" | "medium" | "low";
+  cost: "high" | "medium" | "low";
+}
+
+export interface SiteAuditActionsSection {
+  status: AuditSectionStatus;
+  provenance: AuditProvenance;
+  campaigns: SiteAuditActionCard[];
+}
+
+/** The full §00–§11 report GET /v1/plugin/site-audit returns. */
+export interface SiteAuditReport {
+  shop_id: string;
+  generated_at: string;
+  spec: { skill: string; version: string };
+  sections: {
+    cover: SiteAuditCoverSection;
+    executive: SiteAuditExecutiveSection;
+    scope: SiteAuditScopeSection;
+    marketContext: SiteAuditMarketContextSection;
+    personas: SiteAuditPersonasSection;
+    topics: SiteAuditTopicsSection;
+    competition: SiteAuditCompetitionSection;
+    platforms: SiteAuditPlatformsSection;
+    perception: SiteAuditPerceptionSection;
+    citations: SiteAuditCitationsSection;
+    priorities: SiteAuditPrioritiesSection;
+    actions: SiteAuditActionsSection;
+  };
+}

@@ -475,7 +475,7 @@ test("i18n: switch to 中文, Overview and two module pages render Chinese-only,
   for (const [index, title] of zhTitles.entries()) {
     await expect(zhLibraryCards.nth(index).locator("h3")).toHaveText(title);
   }
-  await expect(zhLibraryCards.nth(2)).toContainText("绝非效果保证");
+  await expect(zhLibraryCards.nth(2)).toContainText("初始 AI 搜索可见性（GEO）审计");
   for (const english of [
     "Brand Knowledge",
     "Site Research",
@@ -521,10 +521,11 @@ test("library hub: exactly the six mandated cards in order", async ({ page }) =>
   for (const [index, title] of titles.entries()) {
     await expect(cards.nth(index).locator("h3")).toHaveText(title);
   }
-  // The Site Audit card enters the existing Intent Audit hub, carrying its
-  // copy — and the old correlation-model health card is gone.
-  await expect(cards.nth(2)).toHaveAttribute("href", "/plugin/audit");
-  await expect(cards.nth(2)).toContainText("readiness is a heuristic");
+  // The Site Audit card opens the initial visibility (GEO) audit report,
+  // not the Intent Audit hub — and the old correlation-model health card
+  // is gone.
+  await expect(cards.nth(2)).toHaveAttribute("href", "/plugin/site-audit");
+  await expect(cards.nth(2)).toContainText("initial AI-search visibility (GEO) audit");
   await expect(page.getByText("Intent correlation model", { exact: true })).toHaveCount(0);
 });
 
@@ -557,6 +558,7 @@ test("back links: every final page returns to its parent hub", async ({ page }) 
     ["/plugin/channels", "/plugin/match"],
     ["/plugin/brand-knowledge", "/plugin/library"],
     ["/plugin/marketing-map", "/plugin/library"],
+    ["/plugin/site-audit", "/plugin/library"],
     ["/plugin/intents", "/plugin/library"],
     ["/plugin/products", "/plugin/library"],
     ["/plugin/attribution", "/plugin/library"],
@@ -584,6 +586,30 @@ test("hub click-through: a card opens its final page", async ({ page }) => {
   await page.locator(".iv-module-grid .iv-link-card").first().click();
   await expect(page).toHaveURL(new RegExp("/plugin/match/replays$"));
   await expect(page.getByTestId("match-replay-table")).toBeVisible();
+});
+
+test("library: the Site Audit card opens the §00–§11 visibility report", async ({ page }) => {
+  await login(page);
+  await page.goto("/plugin/library");
+  await page.locator('.iv-link-card[href="/plugin/site-audit"]').click();
+  await expect(page).toHaveURL(new RegExp("/plugin/site-audit$"));
+
+  // The fixture shop has not run monitoring: the full §00–§11 structure
+  // renders with a provenance badge per section, §03 is no_data by design,
+  // and the no-monitoring state is stated explicitly — never zeros. KB- or
+  // map-derived sections (§02/§04/§05/§10) may legitimately be ok when a
+  // prior test generated the map, so their state is not asserted here; the
+  // strict all-sections-no_data discipline is covered by the unit tests.
+  const sections = ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11"];
+  for (const n of sections) {
+    const section = page.getByTestId(`sa-section-${n}`);
+    await expect(section).toBeVisible();
+    await expect(section).toHaveAttribute("data-status", /^(ok|no_data)$/);
+    await expect(section.locator(".iv-chip-prov")).toBeVisible();
+  }
+  await expect(page.getByTestId("sa-section-03")).toHaveAttribute("data-status", "no_data");
+  await expect(page.getByText("No monitoring has run for this shop yet")).toBeVisible();
+  await expect(page.getByTestId("back-link")).toContainText("Back to Intent Library");
 });
 
 test("marketing map: empty state → generate from the seeded KB → three columns, regenerate keeps them", async ({ page, request }) => {

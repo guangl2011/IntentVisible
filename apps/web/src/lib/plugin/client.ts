@@ -27,6 +27,7 @@ import type {
   ProductInventoryPayload,
   RunDataMode,
   SiteIntentResponse,
+  SiteAuditReport,
 } from "./types";
 
 /** A payload plus the data mode the API served it in. */
@@ -57,6 +58,8 @@ export interface PluginApiClient {
   runSiteIntentMatch(shopId: string): Promise<PluginRead<SiteIntentResponse>>;
   /** The shop's Brand Knowledge state — status, current version, provenance, markdown. */
   brandKnowledge(shopId: string): Promise<PluginRead<BrandKnowledgeStateResponse>>;
+  /** The §00–§11 initial AI-search-visibility audit report (always 200 with per-section no_data when monitoring has not run). */
+  siteAudit(shopId: string): Promise<PluginRead<SiteAuditReport>>;
   /** Starts an async site-research KB generation — 202 with the job record. */
   generateBrandKnowledge(shopId: string): Promise<PluginRead<BrandKnowledgeJobResponse>>;
   /** Uploads merchant KB content (markdown/text) — the new version, provenance user_uploaded. */
@@ -139,6 +142,7 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
         body: JSON.stringify({ shop_id: shopId }),
       }),
     brandKnowledge: (shopId) => get<BrandKnowledgeStateResponse>(`/v1/plugin/brand-knowledge?shop_id=${shopId}`)(),
+    siteAudit: (shopId) => get<SiteAuditReport>(`/v1/plugin/site-audit?shop_id=${shopId}`)(),
     generateBrandKnowledge: (shopId) =>
       pluginFetch<BrandKnowledgeJobResponse>(baseUrl, "/v1/plugin/brand-knowledge/generate", {
         method: "POST",

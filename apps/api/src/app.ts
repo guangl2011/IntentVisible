@@ -51,6 +51,10 @@ import {
   type VisibilityDeps,
 } from "./plugin/site-visibility/routes.js";
 import {
+  registerSiteAuditRoutes,
+  type SiteAuditDeps,
+} from "./plugin/site-audit/routes.js";
+import {
   registerProductInventoryRoutes,
   type ProductInventoryDeps,
 } from "./plugin/product-inventory/routes.js";
@@ -105,6 +109,14 @@ export interface ApiDeps {
    * measured results, and the site-visibility-report.md generator.
    */
   siteVisibility?: VisibilityDeps;
+
+  /**
+   * When the site-audit surface is composed, GET /v1/plugin/site-audit
+   * mounts: the §00–§11 GEO audit report read over the site-visibility
+   * monitoring results and the Marketing Map (read-only, per-section
+   * no_data provenance — never fabricated).
+   */
+  siteAudit?: SiteAuditDeps;
 
   /**
    * When the Product & SKU inventory surface is composed, the
@@ -253,6 +265,10 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
 
   if (deps.siteVisibility) {
     registerVisibilityRoutes(app, deps.siteVisibility);
+  }
+
+  if (deps.siteAudit) {
+    registerSiteAuditRoutes(app, deps.siteAudit);
   }
 
   if (deps.productInventory) {
