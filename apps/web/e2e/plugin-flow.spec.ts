@@ -581,11 +581,15 @@ test("marketing map: empty state → generate from the seeded KB → three colum
   await page.goto("/plugin/marketing-map");
 
   // Empty state until a map exists; generate from the seeded KB. On a
-  // reused fixture server the map may already be generated.
+  // reused fixture server a map may already exist — derived from an
+  // older KB — so regenerate to read the version just uploaded.
   const empty = page.getByTestId("marketing-map-empty");
   const board = page.getByTestId("marketing-map-board");
+  await empty.or(board).first().waitFor({ timeout: 30_000 });
   if (await empty.isVisible()) {
     await page.getByTestId("marketing-map-generate").click();
+  } else {
+    await page.getByTestId("marketing-map-regenerate").click();
   }
   await expect(board).toBeVisible();
 
