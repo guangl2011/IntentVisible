@@ -4,11 +4,12 @@ import Link from "next/link";
 
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { BlindSpotFooter } from "../components/red-lines";
-import { IconGauge, IconMap, IconPackage, IconSearch, IconSpark, IconYield } from "../components/icons";
+import { IconAudit, IconMap, IconPackage, IconSearch, IconSpark, IconYield } from "../components/icons";
 
 /**
- * Intent Library hub (design v1.5 §2.1, Build module): the card grid into
- * the research/map/intents/SKU/attribution pages. Cards carry an icon, a
+ * Intent Library hub (design v1.5 §2.1, Build module): the six-card grid —
+ * Brand Knowledge, Marketing Map, Site Audit, Buyer Intent Report, Product
+ * Landing Pages, Attribution, in that order. Cards carry an icon, a
  * one-line description, and the link — the pages own their data.
  */
 
@@ -17,8 +18,9 @@ export default function LibraryPage() {
   const cards: { href: string; icon: React.ReactNode; title: string; desc: string }[] = [
     { href: "/plugin/brand-knowledge", icon: <IconSearch />, title: t.library.cards.brandKnowledge.title, desc: t.library.cards.brandKnowledge.desc },
     { href: "/plugin/marketing-map", icon: <IconMap />, title: t.library.cards.marketingMap.title, desc: t.library.cards.marketingMap.desc },
-    { href: "/plugin/intents", icon: <IconSpark />, title: t.library.cards.buyerIntents.title, desc: t.library.cards.buyerIntents.desc },
-    { href: "/plugin/products", icon: <IconPackage />, title: t.library.cards.products.title, desc: t.library.cards.products.desc },
+    { href: "/plugin/audit", icon: <IconAudit />, title: t.library.cards.siteAudit.title, desc: t.library.cards.siteAudit.desc },
+    { href: "/plugin/intents", icon: <IconSpark />, title: t.library.cards.buyerIntentReport.title, desc: t.library.cards.buyerIntentReport.desc },
+    { href: "/plugin/products", icon: <IconPackage />, title: t.library.cards.productLandingPages.title, desc: t.library.cards.productLandingPages.desc },
     { href: "/plugin/attribution", icon: <IconYield />, title: t.library.cards.attribution.title, desc: t.library.cards.attribution.desc },
   ];
 
@@ -39,18 +41,6 @@ export default function LibraryPage() {
             <span className="iv-card-cta">{t.library.openCta} →</span>
           </Link>
         ))}
-        <div className="iv-card iv-module-card">
-          <div className="intent-head">
-            <span className="iv-module-icon iv-module-audit" aria-hidden="true">
-              <IconGauge />
-            </span>
-            <h3>{t.library.healthTitle}</h3>
-          </div>
-          <p className="iv-module-desc">{t.library.healthDesc}</p>
-          <Link className="btn" href="/plugin/attribution">
-            {t.library.healthCta}
-          </Link>
-        </div>
       </div>
       <BlindSpotFooter items={t.blindSpots.library} />
     </>

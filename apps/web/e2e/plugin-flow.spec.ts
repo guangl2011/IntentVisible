@@ -468,9 +468,24 @@ test("i18n: switch to 中文, Overview and two module pages render Chinese-only,
   // Two module pages in Chinese: the Intent Library hub and Settings.
   await page.goto("/plugin/library");
   await expect(page.locator("h1")).toHaveText("意图库");
-  // The subnav link and the hub card share the label — assert the first.
-  await expect(page.getByText("品牌知识").first()).toBeVisible();
-  for (const english of ["Brand Knowledge", "Site Research", "Marketing Map", "Open"]) {
+  // The hub renders exactly the six mandated cards, fully in Chinese.
+  const zhLibraryCards = page.locator(".iv-module-grid .iv-link-card");
+  await expect(zhLibraryCards).toHaveCount(6);
+  const zhTitles = ["品牌知识", "营销地图", "站点审计", "买家意图报告", "商品落地页", "意图归因"];
+  for (const [index, title] of zhTitles.entries()) {
+    await expect(zhLibraryCards.nth(index).locator("h3")).toHaveText(title);
+  }
+  await expect(zhLibraryCards.nth(2)).toContainText("绝非效果保证");
+  for (const english of [
+    "Brand Knowledge",
+    "Site Research",
+    "Marketing Map",
+    "Site Audit",
+    "Buyer Intent Report",
+    "Product Landing Pages",
+    "Attribution",
+    "Open",
+  ]) {
     await expect(page.getByText(english, { exact: true })).toHaveCount(0);
   }
 
@@ -487,6 +502,30 @@ test("i18n: switch to 中文, Overview and two module pages render Chinese-only,
   await expect(page.locator("h1")).toHaveText("Overview");
   await page.goto("/plugin/library");
   await expect(page.locator("h1")).toHaveText("Intent Library");
+});
+
+test("library hub: exactly the six mandated cards in order", async ({ page }) => {
+  await login(page);
+  await page.goto("/plugin/library");
+
+  const cards = page.locator(".iv-module-grid .iv-link-card");
+  await expect(cards).toHaveCount(6);
+  const titles = [
+    "Brand Knowledge",
+    "Marketing Map",
+    "Site Audit",
+    "Buyer Intent Report",
+    "Product Landing Pages",
+    "Attribution",
+  ];
+  for (const [index, title] of titles.entries()) {
+    await expect(cards.nth(index).locator("h3")).toHaveText(title);
+  }
+  // The Site Audit card enters the existing Intent Audit hub, carrying its
+  // copy — and the old correlation-model health card is gone.
+  await expect(cards.nth(2)).toHaveAttribute("href", "/plugin/audit");
+  await expect(cards.nth(2)).toContainText("readiness is a heuristic");
+  await expect(page.getByText("Intent correlation model", { exact: true })).toHaveCount(0);
 });
 
 test("hubs: audit and match render the library-style card grid", async ({ page }) => {

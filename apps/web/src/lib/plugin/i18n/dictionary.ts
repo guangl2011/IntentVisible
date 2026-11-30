@@ -184,12 +184,16 @@ const en = {
         title: "Marketing Map",
         desc: "Who buys (persona), in which scenario, against which competitor — every node carries evidence or an explicit assumption mark.",
       },
-      buyerIntents: {
-        title: "Buyer Intents",
+      siteAudit: {
+        title: "Site Audit",
+        desc: "Where your intent system stands and what to fix next — every recommendation names the intent unit it concerns, and readiness is a heuristic, never a performance guarantee.",
+      },
+      buyerIntentReport: {
+        title: "Buyer Intent Report",
         desc: "The intent library as AI engines see it: persona, stage, pain point, prompts, and visibility provenance per intent.",
       },
-      products: {
-        title: "Products & SKUs",
+      productLandingPages: {
+        title: "Product Landing Pages",
         desc: "Which SKUs are eligible to match which intents, and how inventory interacts with matching.",
       },
       attribution: {
@@ -198,9 +202,6 @@ const en = {
       },
     },
     openCta: "Open",
-    healthTitle: "Intent correlation model",
-    healthDesc: "Intent Yield, Demand Gap, and Channel Quality — the correlation layer over your traffic, orders, and intents.",
-    healthCta: "Open Attribution",
   },
 
   brandKnowledge: {
@@ -1075,12 +1076,16 @@ export const zh: Dictionary = {
         title: "营销地图",
         desc: "谁在买（画像）、在什么场景、对标哪个竞品——每个节点都带证据或显式的假设标记。",
       },
-      buyerIntents: {
-        title: "买家意图",
+      siteAudit: {
+        title: "站点审计",
+        desc: "意图系统的现状与下一步要修什么——每条建议都指名意图条目；就绪分是启发式，绝非效果保证。",
+      },
+      buyerIntentReport: {
+        title: "买家意图报告",
         desc: "AI 引擎视角的意图库：画像、阶段、痛点、prompts，以及每个意图的可见率溯源。",
       },
-      products: {
-        title: "商品与 SKU",
+      productLandingPages: {
+        title: "商品落地页",
         desc: "哪些 SKU 可匹配哪些意图，以及库存如何参与匹配。",
       },
       attribution: {
@@ -1089,9 +1094,6 @@ export const zh: Dictionary = {
       },
     },
     openCta: "打开",
-    healthTitle: "意图归因关联模型",
-    healthDesc: "Intent Yield、Demand Gap、Channel Quality——流量、订单与意图之上的关联层。",
-    healthCta: "打开归因",
   },
 
   brandKnowledge: {
