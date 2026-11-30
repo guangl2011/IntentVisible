@@ -2056,3 +2056,220 @@ button.danger:disabled {
   letter-spacing: 0.04em;
 }
 
+/* --- Site Audit report (§00–§11 GEO audit) --- */
+.iv-sa-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--iv-space-4);
+}
+
+.iv-sa-section-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--iv-space-2);
+  margin-bottom: var(--iv-space-2);
+}
+
+.iv-sa-section-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.iv-chip-prov {
+  color: var(--iv-text-subdued);
+  background: var(--iv-surface-sunk);
+  border: 1px solid var(--iv-border);
+}
+
+.iv-chip-ok {
+  color: var(--iv-green);
+  background: #eefaf4;
+  border: 1px solid #c2e2d2;
+}
+
+.iv-chip-nodata {
+  color: var(--iv-text-subdued);
+  background: var(--iv-surface-sunk);
+  border: 1px solid var(--iv-border);
+}
+
+.iv-sa-nodata-note {
+  color: var(--iv-text-subdued);
+  font-size: 0.85rem;
+  margin: var(--iv-space-1) 0;
+}
+
+.iv-sa-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--iv-space-2);
+}
+
+.iv-sa-strip {
+  margin-top: var(--iv-space-2);
+  padding-top: var(--iv-space-2);
+  border-top: 1px solid var(--iv-border);
+}
+
+.iv-sa-exec {
+  display: flex;
+  align-items: center;
+  gap: var(--iv-space-4);
+  flex-wrap: wrap;
+}
+
+.iv-sa-bigvalue-label {
+  color: var(--iv-text-subdued);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.iv-sa-bigvalue-number {
+  font-size: 2.6rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--iv-green);
+}
+
+.iv-sa-bigvalue-suffix {
+  font-size: 1.1rem;
+  margin-left: 2px;
+  color: var(--iv-text-subdued);
+}
+
+.iv-sa-personas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--iv-space-3);
+}
+
+.iv-sa-persona-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--iv-space-1);
+  align-items: center;
+  color: var(--iv-text-subdued);
+  font-size: 0.8rem;
+}
+
+.iv-sa-prompt {
+  font-style: italic;
+}
+
+.iv-sa-topics {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.iv-sa-ranking {
+  display: flex;
+  flex-direction: column;
+  gap: var(--iv-space-1);
+  margin-bottom: var(--iv-space-3);
+}
+
+.iv-sa-brandrow {
+  display: grid;
+  grid-template-columns: 160px 1fr 64px;
+  align-items: center;
+  gap: var(--iv-space-2);
+}
+
+.iv-sa-brandrow-own .iv-sa-brandrow-name {
+  font-weight: 700;
+}
+
+.iv-sa-brandrow-bar {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--iv-surface-sunk);
+  overflow: hidden;
+  display: block;
+}
+
+.iv-sa-brandrow-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--iv-green);
+}
+
+.iv-sa-brandrow-own .iv-sa-brandrow-bar > span {
+  background: #2c6ecb;
+}
+
+.iv-sa-brandrow-pct {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.iv-sa-tiers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--iv-space-3);
+}
+
+.iv-sa-tier-row {
+  padding: 2px 0;
+  border-top: 1px solid var(--iv-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.iv-sa-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.iv-sa-table th,
+.iv-sa-table td {
+  text-align: left;
+  padding: var(--iv-space-1) var(--iv-space-2);
+  border-top: 1px solid var(--iv-border);
+}
+
+.iv-sa-table th {
+  color: var(--iv-text-subdued);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.iv-sa-comp-sentiment {
+  margin: var(--iv-space-2) 0 0;
+  padding-left: 1.2rem;
+  color: var(--iv-text-subdued);
+  font-size: 0.85rem;
+}
+
+.iv-sa-factors ul {
+  margin: var(--iv-space-1) 0 var(--iv-space-2);
+  padding-left: 1.2rem;
+  list-style: none;
+}
+
+.iv-sa-evidence {
+  margin: 0;
+  padding-left: 1rem;
+  color: var(--iv-text-subdued);
+  font-size: 0.78rem;
+}
+
+.iv-sa-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--iv-space-3);
+}
+
+.iv-sa-action-list {
+  margin: var(--iv-space-1) 0;
+  padding-left: 1.2rem;
+}
+
+.iv-sa-action-meta {
+  color: var(--iv-text-subdued);
+  font-size: 0.8rem;
+}
+

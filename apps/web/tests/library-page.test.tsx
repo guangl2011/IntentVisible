@@ -38,7 +38,7 @@ const EN_TITLES = [
 const EN_HREFS = [
   "/plugin/brand-knowledge",
   "/plugin/marketing-map",
-  "/plugin/audit",
+  "/plugin/site-audit",
   "/plugin/intents",
   "/plugin/products",
   "/plugin/attribution",
@@ -85,10 +85,20 @@ describe("LibraryPage — the six-card hub", () => {
     }
   });
 
-  it("keeps the Site Audit card pointed at the Intent Audit hub with the audit copy", () => {
+  it("points the Site Audit card at the initial visibility audit, not the Intent Audit hub", () => {
     const out = html("en");
-    expect(out).toContain('href="/plugin/audit"');
-    // The description is the audit hub's own intro line.
-    expect(out).toContain("readiness is a heuristic, never a performance guarantee");
+    // The card opens the §00–§11 GEO audit report page; the Intent Audit
+    // hub (readiness/billing) is a separate surface and is not linked here.
+    expect(out).toContain('href="/plugin/site-audit"');
+    expect(out).not.toContain('href="/plugin/audit"');
+    // The description carries the initial-visibility-audit semantics.
+    expect(out).toContain("initial AI-search visibility (GEO) audit");
+    expect(out).not.toContain("readiness is a heuristic, never a performance guarantee");
+  });
+
+  it("carries the same site-audit semantics in Chinese", () => {
+    const out = html("zh");
+    expect(out).toContain('href="/plugin/site-audit"');
+    expect(out).toContain("初始 AI 搜索可见性（GEO）审计");
   });
 });
