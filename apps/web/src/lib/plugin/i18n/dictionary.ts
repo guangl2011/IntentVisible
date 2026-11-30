@@ -176,9 +176,9 @@ const en = {
     intro:
       "Everything you need to understand your buyers: research the public store, derive the marketing map, and maintain the buyer intent library that powers attribution and matching.",
     cards: {
-      siteResearch: {
-        title: "Site Research",
-        desc: "Evidence-first crawl of public pages, source verification, and map derivation — reviewed by you before anything publishes.",
+      brandKnowledge: {
+        title: "Brand Knowledge",
+        desc: "Evidence-first site research or your own upload, versioned into a brand knowledge base that downstream generation (Marketing Map, intents) consumes — reviewed by you before anything publishes.",
       },
       marketingMap: {
         title: "Marketing Map",
@@ -203,20 +203,77 @@ const en = {
     healthCta: "Open Attribution",
   },
 
-  siteResearch: {
-    title: "Site Research",
+  brandKnowledge: {
+    title: "Brand Knowledge",
     intro:
-      "How the plugin studies your public store before any intent is written: an evidence-first crawl of public pages, source verification, and map derivation.",
-    pipelineDone: "Research complete — map and intents await review",
-    sourcesTitle: "Crawl sources",
-    sources: [
-      "Shopify App ping — products and collections the install can already see",
-      "Script ping — public page templates reachable without any merchant credential",
-      "URL fallback — merchant-supplied URLs that need coverage",
-    ],
-    cadenceTitle: "Research cadence",
-    cadenceBody:
-      "Monthly research is the Phase I default; the weekly switch activates with the cadence writer. Re-running research never auto-publishes — new intents enter review.",
+      "The versioned knowledge base downstream generation consumes: written by evidence-first site research (robots-aware crawl of your public pages, source verification) or uploaded by you. Every version carries its provenance.",
+    statusLabel: "Status",
+    status: { generating: "Generating…", ready: "Ready", missing: "No knowledge base yet" },
+    versionLabel: (version: number) => `KB v${version}`,
+    provenanceLabel: "Provenance",
+    sourceLabel: "Source",
+    updatedLabel: "Last updated",
+    charsLabel: "Characters",
+    modeLabel: "Data mode",
+    previewTitle: "Knowledge base content",
+    previewEmpty: "The current version's markdown renders here.",
+    generateTitle: "Generate from site research",
+    generateIntro:
+      "Runs the evidence-first site research pipeline: a robots-aware crawl of your public pages, source verification, then the model pass that writes the KB with per-claim evidence citations. Nothing is invented past the evidence, and a low-evidence crawl fails typed instead of filling gaps.",
+    generate: "Generate from site research",
+    regenerate: "Re-run site research",
+    running: "Researching…",
+    jobLabel: "Research job",
+    jobStates: {
+      queued: "queued",
+      fetching: "fetching (robots-aware crawl)",
+      generating: "generating",
+      complete: "complete",
+      failed: "failed",
+    },
+    failedTitle: "Research failed — nothing was written silently.",
+    uploadTitle: "Upload knowledge base",
+    uploadIntro:
+      "Bring your own KB.md — a markdown or text file up to 256 KiB. An upload becomes the current version and is labeled user_uploaded; the next map generation consumes it.",
+    fileLabel: "Upload a .md / .markdown / .txt file",
+    pasteLabel: "…or paste the content",
+    pastePlaceholder: "Paste your knowledge base markdown here…",
+    filenameLabel: "Filename",
+    upload: "Upload knowledge base",
+    uploading: "Uploading…",
+    resetTitle: "Reset",
+    resetIntro:
+      "Removes every stored KB version. The next generation starts from scratch; the Marketing Map keeps its last generated version until you regenerate.",
+    reset: "Reset knowledge base",
+    resetting: "Resetting…",
+    resetDone: (versions: number) => `Reset complete — ${versions} version(s) removed.`,
+    chainTitle: "Generate Marketing Map from this KB",
+    chainDesc:
+      "The Marketing Map derives personas, use scenarios, and search intents from the current KB version — regenerate there after this knowledge base changes.",
+    chainCta: "Open Marketing Map",
+    emptyWhy:
+      "A knowledge base is only written from evidence (site research) or your own upload — never invented, so an empty library shows nothing rather than a fabricated KB.",
+    uploadErrorExtension: "Only .md, .markdown, and .txt files upload — everything else stays on your machine.",
+    uploadErrorTooLarge: "That file exceeds the 256 KiB limit — split it or trim it, then re-upload.",
+    uploadErrorEmpty: "Nothing to upload — the content is empty.",
+    errorByReason: {
+      generation_in_progress:
+        "A research job is already running for this shop — wait for it to finish before starting another write.",
+      fetch_unreachable:
+        "The site research crawler could not reach the store's public pages — the job failed typed, nothing was written.",
+      fetch_robots_disallowed:
+        "The crawl was stopped by the store's robots.txt — the researcher never crawls against a disallow.",
+      extraction_empty: "The crawl found no readable public pages to research.",
+      no_evidence:
+        "The evidence gathered does not support a knowledge base — nothing was invented to fill the gap. Add source pages or upload a KB.",
+      llm_unavailable: "The model backend was unreachable during generation — the job failed typed, nothing was written.",
+      llm_invalid_output: "The model returned an unusable draft — the job failed typed, nothing was written.",
+      generation_empty: "Generation completed without content — nothing was written.",
+      invalid_request: "The request was rejected as invalid — if this persists, it is a plugin bug.",
+      not_found: "The shop for this knowledge base was not found.",
+      internal_error: "The server hit an internal error — nothing was written silently.",
+    },
+    errorFallback: (reason: string, detail: string) => `Research failed (${reason}): ${detail}`,
   },
 
   marketingMap: {
@@ -251,9 +308,10 @@ const en = {
     emptyHint:
       "Generate a map from your Brand Knowledge base — personas, use scenarios, and search intents, derived and labeled as simulated.",
     kbMissingHint:
-      "No Brand Knowledge base is ready yet — run Site Research or upload one in the Intent Library first, then generate the map.",
+      "No Brand Knowledge base is ready yet — run site research or upload one on the Brand Knowledge page first, then generate the map.",
     provenanceNote: (mapVersion: number, kbVersion: number) =>
       `Map v${mapVersion}, derived from Brand Knowledge v${kbVersion} — provenance: generated_from_kb. Map structure is Phase I derived, never measured values and never conversion forecasts.`,
+    provenanceLinkTitle: "Open Brand Knowledge — regenerate the map there after the KB changes.",
   },
 
   siteIntent: {
@@ -738,7 +796,6 @@ const en = {
   },
 
   simLabels: {
-    pipeline: "research pipeline (fixture)",
     platformDistribution: "platform distribution",
     trend: "trend",
     demoDates: "demo dates",
@@ -804,9 +861,9 @@ const en = {
       "Affiliate visits are recorded from partner-side tracking — dark-social traffic without tracking parameters is invisible.",
       "Crawler-level coverage is a Phase II concern; Phase I counts source sessions only.",
     ],
-    siteResearch: [
-      "The step pipeline above is a labeled fixture — the live researcher's job status is not exposed yet.",
-      "Research reads public pages and install-scoped data only; it never reads customer data.",
+    brandKnowledge: [
+      "Generation reads public pages and install-scoped data only; it never reads customer data.",
+      "A failed job is terminal and typed — the UI never renders a KB the evidence does not support. Upload exists to bring your own verified content.",
     ],
     marketingMap: [
       "The map is derived from your Brand Knowledge base; persona, scenario, and intent fields the KB cannot support are Phase I simulated, never measured.",
@@ -1010,9 +1067,9 @@ export const zh: Dictionary = {
     intro:
       "理解买家的全部入口：研究公开站点、推导营销地图，并维护驱动归因与匹配的买家意图库。",
     cards: {
-      siteResearch: {
-        title: "站点研究",
-        desc: "对公开页面的证据优先爬取、来源核验与地图推导——发布前均需你的审核。",
+      brandKnowledge: {
+        title: "品牌知识",
+        desc: "证据优先的站点研究或你自己的上传，版本化为下游生成（营销地图、意图）所消费的品牌知识库——发布前均需你的审核。",
       },
       marketingMap: {
         title: "营销地图",
@@ -1037,18 +1094,74 @@ export const zh: Dictionary = {
     healthCta: "打开归因",
   },
 
-  siteResearch: {
-    title: "站点研究",
-    intro: "在写下任何意图之前，插件如何研究你的公开店铺：证据优先的公开页爬取、来源核验与地图推导。",
-    pipelineDone: "研究完成——地图与意图等待审核",
-    sourcesTitle: "爬取来源",
-    sources: [
-      "Shopify App ping——安装本身已可见的商品与系列",
-      "脚本 ping——无需商家凭证即可访问的公开页面模板",
-      "URL 兜底——需要补充覆盖的商家提供 URL",
-    ],
-    cadenceTitle: "研究节奏",
-    cadenceBody: "第一阶段默认每月研究；周更开关随节奏写入器上线。重跑研究绝不自动发布——新意图一律进入审核。",
+  brandKnowledge: {
+    title: "品牌知识",
+    intro:
+      "下游生成所消费的版本化知识库：由证据优先的站点研究（对公开页面的 robots 感知爬取、来源核验）生成，或由你自己上传。每个版本都携带来源标记。",
+    statusLabel: "状态",
+    status: { generating: "正在生成…", ready: "就绪", missing: "尚无知识库" },
+    versionLabel: (version: number) => `知识库 v${version}`,
+    provenanceLabel: "来源",
+    sourceLabel: "来源地址",
+    updatedLabel: "最后更新",
+    charsLabel: "字符数",
+    modeLabel: "数据模式",
+    previewTitle: "知识库内容",
+    previewEmpty: "当前版本的 Markdown 在此渲染。",
+    generateTitle: "从站点研究生成",
+    generateIntro:
+      "运行证据优先的站点研究流水线：对公开页面的 robots 感知爬取、来源核验，然后由模型写入带逐条证据引用的知识库。绝不越过证据编造；证据不足时以类型化失败收场，绝不填补空白。",
+    generate: "从站点研究生成",
+    regenerate: "重新运行站点研究",
+    running: "正在研究…",
+    jobLabel: "研究任务",
+    jobStates: {
+      queued: "排队中",
+      fetching: "爬取中（robots 感知）",
+      generating: "生成中",
+      complete: "完成",
+      failed: "失败",
+    },
+    failedTitle: "研究失败——没有任何静默写入。",
+    uploadTitle: "上传知识库",
+    uploadIntro:
+      "自带你的 KB.md——最大 256 KiB 的 Markdown 或文本文件。上传会成为当前版本并标记为 user_uploaded；下一次地图生成将消费它。",
+    fileLabel: "上传 .md / .markdown / .txt 文件",
+    pasteLabel: "…或粘贴内容",
+    pastePlaceholder: "在此粘贴你的知识库 Markdown…",
+    filenameLabel: "文件名",
+    upload: "上传知识库",
+    uploading: "正在上传…",
+    resetTitle: "重置",
+    resetIntro:
+      "删除所有已存储的知识库版本。下一次生成从零开始；营销地图保留其最后生成的版本，直到你重新生成。",
+    reset: "重置知识库",
+    resetting: "正在重置…",
+    resetDone: (versions: number) => `重置完成——已删除 ${versions} 个版本。`,
+    chainTitle: "从此知识库生成营销地图",
+    chainDesc:
+      "营销地图从当前知识库版本推导画像、使用场景与搜索意图——知识库更新后请在那边重新生成。",
+    chainCta: "打开营销地图",
+    emptyWhy:
+      "知识库只从证据（站点研究）或你自己的上传写入——绝不编造，所以空库如实显示为空，而不是伪造的知识库。",
+    uploadErrorExtension: "仅支持上传 .md、.markdown 与 .txt 文件——其他文件保留在你的电脑上。",
+    uploadErrorTooLarge: "该文件超过 256 KiB 限制——请拆分或精简后重新上传。",
+    uploadErrorEmpty: "没有可上传的内容——内容为空。",
+    errorByReason: {
+      generation_in_progress: "该店铺已有研究任务在运行——请等待其结束后再发起写入。",
+      fetch_unreachable: "站点研究爬虫无法访问店铺的公开页面——任务以类型化失败收场，没有写入任何内容。",
+      fetch_robots_disallowed: "爬取被店铺的 robots.txt 阻止——研究者绝不越权爬取。",
+      extraction_empty: "爬取未找到可读取的公开页面。",
+      no_evidence:
+        "所收集的证据不足以支撑知识库——绝不编造填补空白。请补充来源页面或上传知识库。",
+      llm_unavailable: "生成期间模型后端不可达——任务以类型化失败收场，没有写入任何内容。",
+      llm_invalid_output: "模型返回了不可用的草稿——任务以类型化失败收场，没有写入任何内容。",
+      generation_empty: "生成完成但没有内容——没有写入任何内容。",
+      invalid_request: "请求被判定为无效——如果持续出现，这是插件的缺陷。",
+      not_found: "未找到该知识库对应的店铺。",
+      internal_error: "服务器内部错误——没有任何静默写入。",
+    },
+    errorFallback: (reason: string, detail: string) => `研究失败（${reason}）：${detail}`,
   },
 
   marketingMap: {
@@ -1081,9 +1194,10 @@ export const zh: Dictionary = {
     generating: "正在生成…",
     emptyTitle: "还没有营销地图。",
     emptyHint: "从品牌知识库生成地图——用户画像、使用场景与搜索意图，均为推导结果并标注为模拟。",
-    kbMissingHint: "品牌知识库尚未就绪——请先在意图库中运行站点研究或上传知识库，然后再生成地图。",
+    kbMissingHint: "品牌知识库尚未就绪——请先在品牌知识页面运行站点研究或上传知识库，然后再生成地图。",
     provenanceNote: (mapVersion: number, kbVersion: number) =>
       `地图 v${mapVersion}，推导自品牌知识库 v${kbVersion}——来源标记：generated_from_kb。地图结构为第一阶段推导值，绝非实测数据，也绝不构成转化预测。`,
+    provenanceLinkTitle: "打开品牌知识——知识库更新后在那里重新生成地图。",
   },
 
   siteIntent: {
@@ -1552,7 +1666,6 @@ export const zh: Dictionary = {
   },
 
   simLabels: {
-    pipeline: "研究流水线（固定数据）",
     platformDistribution: "平台分布",
     trend: "趋势",
     demoDates: "演示日期",
@@ -1618,9 +1731,9 @@ export const zh: Dictionary = {
       "联盟访问来自伙伴侧追踪——无追踪参数的暗社交流量不可见。",
       "爬虫级覆盖是第二阶段课题；第一阶段只统计来源会话。",
     ],
-    siteResearch: [
-      "上方步骤流水线是带标记的固定数据——线上研究任务状态尚未暴露。",
-      "研究只读取公开页面与安装范围内数据；绝不读取客户数据。",
+    brandKnowledge: [
+      "生成只读取公开页面与安装范围内数据；绝不读取客户数据。",
+      "失败任务是终态且类型化——界面绝不渲染证据不支撑的知识库。上传正是为了带入你自己核实过的内容。",
     ],
     marketingMap: [
       "地图由品牌知识库推导；知识库无法支撑的画像、场景与意图字段为第一阶段模拟值，绝非实测。",

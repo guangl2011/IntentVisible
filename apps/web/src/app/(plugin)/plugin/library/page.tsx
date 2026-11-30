@@ -15,7 +15,7 @@ import { IconGauge, IconMap, IconPackage, IconSearch, IconSpark, IconYield } fro
 export default function LibraryPage() {
   const t = useT();
   const cards: { href: string; icon: React.ReactNode; title: string; desc: string }[] = [
-    { href: "/plugin/site-research", icon: <IconSearch />, title: t.library.cards.siteResearch.title, desc: t.library.cards.siteResearch.desc },
+    { href: "/plugin/brand-knowledge", icon: <IconSearch />, title: t.library.cards.brandKnowledge.title, desc: t.library.cards.brandKnowledge.desc },
     { href: "/plugin/marketing-map", icon: <IconMap />, title: t.library.cards.marketingMap.title, desc: t.library.cards.marketingMap.desc },
     { href: "/plugin/intents", icon: <IconSpark />, title: t.library.cards.buyerIntents.title, desc: t.library.cards.buyerIntents.desc },
     { href: "/plugin/products", icon: <IconPackage />, title: t.library.cards.products.title, desc: t.library.cards.products.desc },

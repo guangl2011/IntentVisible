@@ -127,7 +127,7 @@ test("§2.7 red lines: source labels and blind-spot footers on every plugin page
   for (const route of [
     "/plugin",
     "/plugin/library",
-    "/plugin/site-research",
+    "/plugin/brand-knowledge",
     "/plugin/marketing-map",
     "/plugin/intents",
     "/plugin/products",
@@ -165,15 +165,80 @@ test("§2.7 red lines: source labels and blind-spot footers on every plugin page
   await expect(page.getByText("attribution model").first()).toBeVisible();
 });
 
-test("§2.9: site research renders the terminal-style step pipeline", async ({ page }) => {
+test("brand knowledge: empty state → typed generate failure → upload → versioned KB renders", async ({ page, request }) => {
+  // Generate round-trip (typed-failure polling) plus first-hit compiles.
+  test.setTimeout(180_000);
+
+  // Clean slate: remove any KB left by an earlier run (a reused fixture
+  // server keeps its in-memory SQLite). A known shop always resets 200.
+  const reset = await request.delete("http://127.0.0.1:4310/v1/plugin/brand-knowledge?shop_id=shop_solix_demo");
+  expect(reset.status()).toBe(200);
+
+  await login(page);
+  await page.goto("/plugin/brand-knowledge");
+
+  // No KB: the honest empty state with its why and the Generate action.
+  await expect(page.getByTestId("empty-with-why")).toBeVisible();
+  await expect(page.getByTestId("empty-with-why")).toContainText("No knowledge base yet");
+
+  // Generate from site research: the fixture server has no configured
+  // LLM, so the job fails typed — the surface must show that failure
+  // (never a silent blank, never a fabricated KB).
+  await page.getByTestId("kb-generate").click();
+  await expect(page.getByTestId("kb-failed")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("kb-failed").locator(".mono")).toContainText(/llm_unavailable|fetch_unreachable/);
+
+  // Upload through the UI's paste path: a plausible brand knowledge file
+  // becomes the current version, labeled user_uploaded.
+  await page.getByTestId("kb-paste").fill(
+    [
+      "# Brand Profile",
+      "Solix Demo — portable power stations for camping and home backup.",
+      "",
+      "## Audiences",
+      "- RV boondocker — runs a 12V fridge off a portable power station overnight.",
+    ].join("\n"),
+  );
+  await page.getByTestId("kb-upload").click();
+  await expect(page.getByTestId("kb-ready")).toBeVisible();
+  await expect(page.getByTestId("kb-provenance")).toContainText("user_uploaded");
+  await expect(page.getByTestId("kb-version")).toContainText(/KB v\d+/);
+  await expect(page.getByTestId("kb-markdown-preview")).toContainText("RV boondocker");
+});
+
+test("brand knowledge → marketing map: the chain links both directions", async ({ page }) => {
+  // First-hit compile of the board page plus a possible generate
+  // round-trip (the map may not exist yet on a fresh fixture server).
+  test.setTimeout(120_000);
+  await login(page);
+  await page.goto("/plugin/brand-knowledge");
+  await expect(page.getByTestId("kb-ready")).toBeVisible();
+
+  // Downstream step: the KB card links into the Marketing Map.
+  await page.getByTestId("kb-chain-link").click();
+  // Wait for either state to settle (hydration can lag the click), then
+  // generate if the map does not exist yet — on a reused fixture server
+  // it may already be generated.
+  const empty = page.getByTestId("marketing-map-empty");
+  const board = page.getByTestId("marketing-map-board");
+  await empty.or(board).first().waitFor({ timeout: 30_000 });
+  if (await empty.isVisible()) {
+    await page.getByTestId("marketing-map-generate").click();
+    await expect(board).toBeVisible({ timeout: 30_000 });
+  }
+
+  // Upstream provenance: the map's "Derived from Brand Knowledge vN"
+  // line links back to the KB surface.
+  await page.getByTestId("kb-provenance-link").click();
+  await expect(page).toHaveURL(new RegExp("/plugin/brand-knowledge$"));
+  await expect(page.getByTestId("kb-ready")).toBeVisible();
+});
+
+test("legacy route: /plugin/site-research redirects to Brand Knowledge", async ({ page }) => {
   await login(page);
   await page.goto("/plugin/site-research");
-  const pipeline = page.getByTestId("terminal-pipeline");
-  await expect(pipeline).toBeVisible();
-  await expect(pipeline).toContainText("$ iv research scan");
-  await expect(pipeline).toContainText("$ iv research sources --verify");
-  await expect(pipeline).toContainText("$ iv research map --derive");
-  await expect(pipeline).toContainText("complete");
+  await expect(page).toHaveURL(new RegExp("/plugin/brand-knowledge$"));
+  await expect(page.locator("h1")).toHaveText("Brand Knowledge");
 });
 
 test("§2.9: landing page audit list has score ring + status badge + uplift", async ({ page }) => {
@@ -404,8 +469,8 @@ test("i18n: switch to 中文, Overview and two module pages render Chinese-only,
   await page.goto("/plugin/library");
   await expect(page.locator("h1")).toHaveText("意图库");
   // The subnav link and the hub card share the label — assert the first.
-  await expect(page.getByText("站点研究").first()).toBeVisible();
-  for (const english of ["Site Research", "Marketing Map", "Open"]) {
+  await expect(page.getByText("品牌知识").first()).toBeVisible();
+  for (const english of ["Brand Knowledge", "Site Research", "Marketing Map", "Open"]) {
     await expect(page.getByText(english, { exact: true })).toHaveCount(0);
   }
 
@@ -451,7 +516,7 @@ test("back links: every final page returns to its parent hub", async ({ page }) 
     ["/plugin/match/replays", "/plugin/match"],
     ["/plugin/affiliate-visit", "/plugin/match"],
     ["/plugin/channels", "/plugin/match"],
-    ["/plugin/site-research", "/plugin/library"],
+    ["/plugin/brand-knowledge", "/plugin/library"],
     ["/plugin/marketing-map", "/plugin/library"],
     ["/plugin/intents", "/plugin/library"],
     ["/plugin/products", "/plugin/library"],
@@ -516,11 +581,15 @@ test("marketing map: empty state → generate from the seeded KB → three colum
   await page.goto("/plugin/marketing-map");
 
   // Empty state until a map exists; generate from the seeded KB. On a
-  // reused fixture server the map may already be generated.
+  // reused fixture server a map may already exist — derived from an
+  // older KB — so regenerate to read the version just uploaded.
   const empty = page.getByTestId("marketing-map-empty");
   const board = page.getByTestId("marketing-map-board");
+  await empty.or(board).first().waitFor({ timeout: 30_000 });
   if (await empty.isVisible()) {
     await page.getByTestId("marketing-map-generate").click();
+  } else {
+    await page.getByTestId("marketing-map-regenerate").click();
   }
   await expect(board).toBeVisible();
 

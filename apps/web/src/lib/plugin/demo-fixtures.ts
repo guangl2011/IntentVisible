@@ -1,5 +1,3 @@
-import type { PipelineStep } from "../../app/(plugin)/plugin/components/visual-patterns";
-
 /**
  * Demo fixtures for §2 blocks whose backing data does not exist yet (no
  * API field, no route). Every block rendered from here MUST wear the
@@ -7,25 +5,6 @@ import type { PipelineStep } from "../../app/(plugin)/plugin/components/visual-p
  * never dresses up as a measurement. Nothing here may be presented as
  * 实测, and nothing fabricates a number the API will one day own.
  */
-
-/** §2.3 Site Research — terminal-style progress steps. */
-export const SITE_RESEARCH_STEPS: PipelineStep[] = [
-  {
-    script: "iv research scan https://solix-demo.myshopify.com",
-    title: "Store content scan",
-    output: "48 pages discovered · robots-aware fetch · snapshots stored",
-  },
-  {
-    script: "iv research sources --verify",
-    title: "Source collection & evidence chain",
-    output: "3 source classes: Shopify App ping · script ping · URL fallback · 52 evidence sentences kept",
-  },
-  {
-    script: "iv research map --derive",
-    title: "Marketing map derivation",
-    output: "personas × scenarios × competitors derived from evidence — review before publish",
-  },
-];
 
 /** §2.3 Products & SKUs — SKU ↔ intent mapping eligibility. */
 export interface SkuMapping {

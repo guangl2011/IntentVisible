@@ -15,6 +15,10 @@ import { NetworkError, NotFoundError, UnexpectedStatusError } from "@intentvisib
 import type {
   AttributionPayload,
   AuditPayload,
+  BrandKnowledgeJobResponse,
+  BrandKnowledgeResetResponse,
+  BrandKnowledgeStateResponse,
+  BrandKnowledgeUploadResponse,
   BuyerIntentPayload,
   CommissionLedgerPayload,
   MarketingMapResponse,
@@ -51,6 +55,17 @@ export interface PluginApiClient {
   siteIntent(shopId: string): Promise<PluginRead<SiteIntentResponse>>;
   /** Runs (or idempotently returns) the intent↔page match (POST). */
   runSiteIntentMatch(shopId: string): Promise<PluginRead<SiteIntentResponse>>;
+  /** The shop's Brand Knowledge state — status, current version, provenance, markdown. */
+  brandKnowledge(shopId: string): Promise<PluginRead<BrandKnowledgeStateResponse>>;
+  /** Starts an async site-research KB generation — 202 with the job record. */
+  generateBrandKnowledge(shopId: string): Promise<PluginRead<BrandKnowledgeJobResponse>>;
+  /** Uploads merchant KB content (markdown/text) — the new version, provenance user_uploaded. */
+  uploadBrandKnowledge(
+    shopId: string,
+    upload: { filename: string; content: string },
+  ): Promise<PluginRead<BrandKnowledgeUploadResponse>>;
+  /** Resets the shop's KB (all versions) so generation can re-run from scratch. */
+  resetBrandKnowledge(shopId: string): Promise<PluginRead<BrandKnowledgeResetResponse>>;
 }
 
 interface ErrorEnvelope {
@@ -122,6 +137,23 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ shop_id: shopId }),
+      }),
+    brandKnowledge: (shopId) => get<BrandKnowledgeStateResponse>(`/v1/plugin/brand-knowledge?shop_id=${shopId}`)(),
+    generateBrandKnowledge: (shopId) =>
+      pluginFetch<BrandKnowledgeJobResponse>(baseUrl, "/v1/plugin/brand-knowledge/generate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ shop_id: shopId }),
+      }),
+    uploadBrandKnowledge: (shopId, upload) =>
+      pluginFetch<BrandKnowledgeUploadResponse>(baseUrl, "/v1/plugin/brand-knowledge/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ shop_id: shopId, filename: upload.filename, content: upload.content }),
+      }),
+    resetBrandKnowledge: (shopId) =>
+      pluginFetch<BrandKnowledgeResetResponse>(baseUrl, `/v1/plugin/brand-knowledge?shop_id=${shopId}`, {
+        method: "DELETE",
       }),
     generateProductInventory: (shopId) =>
       pluginFetch<ProductInventoryPayload>(baseUrl, "/v1/plugin/products/inventory", {
