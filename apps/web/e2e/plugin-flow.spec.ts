@@ -275,8 +275,9 @@ test("buyer intents: mapped demo library, unscored priority, explicit not-measur
   await expect(page.getByRole("link", { name: "Solar panel sizing for S2000" })).toBeVisible();
 
   // The mapped legacy records are unscored — the reason renders, never
-  // an invented tier.
-  await expect(page.getByText("Unscored").first()).toBeVisible();
+  // an invented tier. (Match the rendered cell, not the hidden filter
+  // <option> that also carries the word.)
+  await expect(page.getByText("Unscored — volume not measured").first()).toBeVisible();
 
   // Volume and visibility render the explicit state — never a fabricated
   // number for a unit the plugin has not measured.
