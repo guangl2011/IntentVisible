@@ -34,6 +34,27 @@ export {
   type YamlRecord,
 } from "./yaml.js";
 export {
+  monthlyVolumeWithProvenance,
+  NOT_MEASURED_LABEL,
+  parseV3JsonExport,
+  parseV3YamlExport,
+  priorityLabel,
+  renderV3CsvExport,
+  renderV3JsonExport,
+  renderV3YamlExport,
+  toV3JsonView,
+  toV3YamlView,
+  V3_EXPORT_SPEC_NAME,
+  V3_YamlExportSchema,
+  V3_YamlRecordSchema,
+  visibilityWithProvenance,
+  type V3ExportInput,
+  type V3JsonExport,
+  type V3ParsedYamlExport,
+  type V3YamlExport,
+  type V3YamlRecord,
+} from "./v3.js";
+export {
   EXPORT_SPEC_NAME,
   REVENUE_SPLIT_THRESHOLD_PCT,
   VISIBILITY_FLOOR_PCT,

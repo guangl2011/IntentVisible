@@ -380,6 +380,9 @@ importers:
       '@intentvisible/core-schema':
         specifier: workspace:*
         version: link:../core-schema
+      '@intentvisible/intent-importer':
+        specifier: workspace:*
+        version: link:../intent-importer
       yaml:
         specifier: ^2.8.0
         version: 2.9.1

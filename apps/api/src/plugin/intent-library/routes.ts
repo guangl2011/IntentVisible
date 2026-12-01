@@ -32,6 +32,11 @@ import {
   SCHEMA_VERSION_V3,
   type RunDataMode,
 } from "@intentvisible/core-schema";
+import {
+  renderV3CsvExport,
+  renderV3JsonExport,
+  renderV3YamlExport,
+} from "@intentvisible/intent-lib-export";
 import { z } from "zod";
 
 import type { PluginReadStore } from "../store.js";
@@ -115,6 +120,20 @@ const ListQuerySchema = z.strictObject({
 });
 
 const RecordQuerySchema = z.strictObject({ shop_id: ShopIdSchema });
+
+const EXPORT_FORMATS = ["yaml", "json", "csv"] as const;
+
+const ExportQuerySchema = z.strictObject({
+  shop_id: ShopIdSchema,
+  format: z.enum(EXPORT_FORMATS),
+});
+
+/** Content type per export format — the download contract the client pins. */
+const EXPORT_CONTENT_TYPE: Record<(typeof EXPORT_FORMATS)[number], string> = {
+  yaml: "application/yaml; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  csv: "text/csv; charset=utf-8",
+};
 
 const PatchBodySchema = z
   .strictObject({
@@ -319,6 +338,45 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
       return fail(reply, outcome.reason, outcome.detail);
     }
     return await reply.send({ record: outcome.record });
+  });
+
+  // ── The v3 export (correction spec §4 T7) ──
+  // GET /v1/plugin/intent-library/export?shop_id&format=yaml|json|csv —
+  // the shop's current library records rendered by the deterministic v3
+  // renderers (no LLM, no network, no recomputation). Every measured
+  // number carries its provenance label; absence renders "not measured".
+  // Competitors come from the pinned map's graph — the record does not
+  // carry them; no map means an empty list, never an invented name.
+  app.get("/v1/plugin/intent-library/export", async (request, reply) => {
+    mode(reply, deps);
+    const query = ExportQuerySchema.safeParse(request.query);
+    if (!query.success) {
+      return fail(reply, "invalid_request", firstIssue(query.error));
+    }
+    const shop = await deps.shops.getShop(query.data.shop_id);
+    if (!shop) {
+      return fail(reply, "not_found", `unknown shop id ${query.data.shop_id}`);
+    }
+    const [records, map] = await Promise.all([
+      deps.pipeline.current(shop.shopId),
+      deps.readMap(shop.shopId),
+    ]);
+    const competitors =
+      map?.map.kind === "core"
+        ? map.map.graph.competitors.map((competitor) => competitor.name)
+        : [];
+    const input = { records, competitors };
+    const format = query.data.format;
+    reply.header("content-type", EXPORT_CONTENT_TYPE[format]);
+    reply.header("content-disposition", `attachment; filename="intent-library-${shop.shopId}.${format}"`);
+    switch (format) {
+      case "yaml":
+        return await reply.send(renderV3YamlExport(input));
+      case "json":
+        return await reply.send(renderV3JsonExport(input));
+      case "csv":
+        return await reply.send(renderV3CsvExport(input));
+    }
   });
 
   // ── The compat read (correction spec §4 T3) ──

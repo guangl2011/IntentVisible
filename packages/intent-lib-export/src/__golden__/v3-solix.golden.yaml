@@ -1,0 +1,118 @@
+export_spec: Buyer Intent Library Export v3
+schema_version: 3.0.0
+brand: brand_solix
+competitors:
+  - EcoFlow
+  - Jackery
+record_count: 5
+records:
+  - Prompt: Which power station should I take on an overnight camping trip?
+    Visibility: not measured
+    Monthly Volume: not measured (not_requested)
+    Buyer Stage: Solution Research
+    Intent Category: Solution Research
+    Pain Point: Overwhelmed by capacity options for a weekend trip
+    Persona: Weekend Camper
+    Scenario Context: scenario_legacy_camping_power_rec (daily_pain)
+    Funnel Stage: use_case_scenario
+    Language: en
+    Country: US
+    Brand: brand_solix
+    Competitor Benchmarks:
+      - EcoFlow
+      - Jackery
+    Source: not measured
+    Date: not measured
+    Priority: Unscored (volume_not_measured)
+    Recommended Content Strategy:
+      Angle: Trip planner by trip length
+      Required Proof: not specified in the legacy record
+      Recommended CTA: Find my setup
+  - Prompt: How long can the Solix S2000 run a 12V camping fridge?
+    Visibility: "15.2% (imported: Visible GEO panel)"
+    Monthly Volume: not measured (not_requested)
+    Buyer Stage: Solution Research
+    Intent Category: Technical
+    Pain Point: No realistic runtime estimate for a camping fridge
+    Persona: Camper/Overlander
+    Scenario Context: scenario_legacy_how_long_fridge (daily_pain)
+    Funnel Stage: use_case_scenario
+    Language: en
+    Country: AU
+    Brand: brand_solix
+    Competitor Benchmarks:
+      - EcoFlow
+      - Jackery
+    Source: Visible GEO panel
+    Date: not measured
+    Priority: Unscored (volume_not_measured)
+    Recommended Content Strategy:
+      Angle: Runtime guide with appliance assumptions
+      Required Proof: not specified in the legacy record
+      Recommended CTA: Check compatible models
+  - Prompt: Is the Solix S2000 durable enough for years of camping trips?
+    Visibility: "8% (imported: Visible GEO panel)"
+    Monthly Volume: not measured (not_requested)
+    Buyer Stage: Solution Research
+    Intent Category: Compliance
+    Pain Point: Doubt about battery longevity and warranty terms
+    Persona: Camper/Overlander
+    Scenario Context: scenario_legacy_long_term_durability (daily_pain)
+    Funnel Stage: use_case_scenario
+    Language: en
+    Country: AU
+    Brand: brand_solix
+    Competitor Benchmarks:
+      - EcoFlow
+      - Jackery
+    Source: Visible GEO panel
+    Date: not measured
+    Priority: Unscored (volume_not_measured)
+    Recommended Content Strategy:
+      Angle: Durability and warranty explainer
+      Required Proof: not specified in the legacy record
+      Recommended CTA: See warranty details
+  - Prompt: How does the Solix S2000 compare to EcoFlow and Jackery rivals?
+    Visibility: "12.5% (imported: Visible GEO panel)"
+    Monthly Volume: not measured (not_requested)
+    Buyer Stage: Vendor Evaluation
+    Intent Category: Vendor Comparison
+    Pain Point: Cannot tell which power station wins on capacity and runtime
+    Persona: Camper/Overlander
+    Scenario Context: scenario_legacy_s2000_vs_rivals (final_shelf_comparison)
+    Funnel Stage: head_to_head_comparison
+    Language: en
+    Country: AU
+    Brand: brand_solix
+    Competitor Benchmarks:
+      - EcoFlow
+      - Jackery
+    Source: Visible GEO panel
+    Date: not measured
+    Priority: Unscored (volume_not_measured)
+    Recommended Content Strategy:
+      Angle: Side-by-side capacity and runtime comparison
+      Required Proof: not specified in the legacy record
+      Recommended CTA: Compare the models
+  - Prompt: Is the S2000 better than the EcoFlow Delta 2 for overlanding?
+    Visibility: "12.5% (imported: Visible GEO panel)"
+    Monthly Volume: not measured (not_requested)
+    Buyer Stage: Vendor Evaluation
+    Intent Category: Vendor Comparison
+    Pain Point: Cannot tell which power station wins on capacity and runtime
+    Persona: Camper/Overlander
+    Scenario Context: scenario_legacy_s2000_vs_rivals (final_shelf_comparison)
+    Funnel Stage: head_to_head_comparison
+    Language: en
+    Country: AU
+    Brand: brand_solix
+    Competitor Benchmarks:
+      - EcoFlow
+      - Jackery
+    Source: Visible GEO panel
+    Date: not measured
+    Priority: Unscored (volume_not_measured)
+    Recommended Content Strategy:
+      Angle: Side-by-side capacity and runtime comparison
+      Required Proof: not specified in the legacy record
+      Recommended CTA: Compare the models

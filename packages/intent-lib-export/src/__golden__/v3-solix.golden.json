@@ -1,0 +1,272 @@
+{
+  "export_spec": "Buyer Intent Library Export v3",
+  "schema_version": "3.0.0",
+  "brand_id": "brand_solix",
+  "count": 4,
+  "records": [
+    {
+      "schema_version": "3.0.0",
+      "intent_id": "int_camping_power_rec",
+      "intent_version": 1,
+      "scope": "brand",
+      "brand_id": "brand_solix",
+      "intent_name": "Camping Power Rec",
+      "persona_id": "persona_weekend_camper",
+      "scenario_id": "scenario_legacy_camping_power_rec",
+      "scenario_type": "daily_pain",
+      "buyer_stage": "Solution Research",
+      "intent_category": "Solution Research",
+      "persona": "Weekend Camper",
+      "pain_point": "Overwhelmed by capacity options for a weekend trip",
+      "country": "US",
+      "language": "en",
+      "prompts": [
+        {
+          "prompt_id": "prompt_which_power_station_should_i_take_on_an_overnight_camping_trip",
+          "text": "Which power station should I take on an overnight camping trip?",
+          "funnel_stage": "use_case_scenario",
+          "branded": false,
+          "language": "en"
+        }
+      ],
+      "recommended_content": {
+        "angle": "Trip planner by trip length",
+        "required_proof": "not specified in the legacy record",
+        "recommended_cta": "Find my setup"
+      },
+      "landing_urls": [],
+      "sku_ids": [],
+      "evidence_urls": [
+        "https://www.example.com/camping-power"
+      ],
+      "generation_method": "imported",
+      "measurement_status": "imported",
+      "measurement_source": null,
+      "visibility_pct": null,
+      "confidence": "medium",
+      "opportunity_type": "hypothesis",
+      "demand": {
+        "keywords": [],
+        "monthly_search_volume": null,
+        "cpc": null,
+        "competition": null,
+        "status": "not_requested",
+        "source": null,
+        "enrichment_run_id": null,
+        "enrichment_version": null
+      },
+      "priority": {
+        "tier": null,
+        "volume_tier": null,
+        "fit_score": null,
+        "void_rate_pct": null,
+        "status": "unscored",
+        "unscored_reason": "volume_not_measured"
+      },
+      "review_status": "draft",
+      "merchant_edited": false
+    },
+    {
+      "schema_version": "3.0.0",
+      "intent_id": "int_how_long_fridge",
+      "intent_version": 1,
+      "scope": "product",
+      "brand_id": "brand_solix",
+      "intent_name": "How Long Fridge",
+      "persona_id": "persona_camper_overlander",
+      "scenario_id": "scenario_legacy_how_long_fridge",
+      "scenario_type": "daily_pain",
+      "buyer_stage": "Solution Research",
+      "intent_category": "Technical",
+      "persona": "Camper/Overlander",
+      "pain_point": "No realistic runtime estimate for a camping fridge",
+      "country": "AU",
+      "language": "en",
+      "prompts": [
+        {
+          "prompt_id": "prompt_how_long_can_the_solix_s2000_run_a_12v_camping_fridge",
+          "text": "How long can the Solix S2000 run a 12V camping fridge?",
+          "funnel_stage": "use_case_scenario",
+          "branded": false,
+          "language": "en"
+        }
+      ],
+      "recommended_content": {
+        "angle": "Runtime guide with appliance assumptions",
+        "required_proof": "not specified in the legacy record",
+        "recommended_cta": "Check compatible models"
+      },
+      "landing_urls": [],
+      "sku_ids": [
+        "sku_s2000_01",
+        "sku_s2000_02"
+      ],
+      "evidence_urls": [
+        "https://www.example.com/products/s2000#specs"
+      ],
+      "generation_method": "imported",
+      "measurement_status": "imported",
+      "measurement_source": "Visible GEO panel",
+      "visibility_pct": 15.2,
+      "confidence": "medium",
+      "opportunity_type": "hypothesis",
+      "demand": {
+        "keywords": [],
+        "monthly_search_volume": null,
+        "cpc": null,
+        "competition": null,
+        "status": "not_requested",
+        "source": null,
+        "enrichment_run_id": null,
+        "enrichment_version": null
+      },
+      "priority": {
+        "tier": null,
+        "volume_tier": null,
+        "fit_score": null,
+        "void_rate_pct": null,
+        "status": "unscored",
+        "unscored_reason": "volume_not_measured"
+      },
+      "review_status": "draft",
+      "merchant_edited": false
+    },
+    {
+      "schema_version": "3.0.0",
+      "intent_id": "int_long_term_durability",
+      "intent_version": 1,
+      "scope": "product",
+      "brand_id": "brand_solix",
+      "intent_name": "Long-Term Durability",
+      "persona_id": "persona_camper_overlander",
+      "scenario_id": "scenario_legacy_long_term_durability",
+      "scenario_type": "daily_pain",
+      "buyer_stage": "Solution Research",
+      "intent_category": "Compliance",
+      "persona": "Camper/Overlander",
+      "pain_point": "Doubt about battery longevity and warranty terms",
+      "country": "AU",
+      "language": "en",
+      "prompts": [
+        {
+          "prompt_id": "prompt_is_the_solix_s2000_durable_enough_for_years_of_camping_trips",
+          "text": "Is the Solix S2000 durable enough for years of camping trips?",
+          "funnel_stage": "use_case_scenario",
+          "branded": false,
+          "language": "en"
+        }
+      ],
+      "recommended_content": {
+        "angle": "Durability and warranty explainer",
+        "required_proof": "not specified in the legacy record",
+        "recommended_cta": "See warranty details"
+      },
+      "landing_urls": [],
+      "sku_ids": [
+        "sku_s2000_01"
+      ],
+      "evidence_urls": [
+        "https://www.example.com/products/s2000"
+      ],
+      "generation_method": "imported",
+      "measurement_status": "imported",
+      "measurement_source": "Visible GEO panel",
+      "visibility_pct": 8,
+      "confidence": "medium",
+      "opportunity_type": "hypothesis",
+      "demand": {
+        "keywords": [],
+        "monthly_search_volume": null,
+        "cpc": null,
+        "competition": null,
+        "status": "not_requested",
+        "source": null,
+        "enrichment_run_id": null,
+        "enrichment_version": null
+      },
+      "priority": {
+        "tier": null,
+        "volume_tier": null,
+        "fit_score": null,
+        "void_rate_pct": null,
+        "status": "unscored",
+        "unscored_reason": "volume_not_measured"
+      },
+      "review_status": "draft",
+      "merchant_edited": false
+    },
+    {
+      "schema_version": "3.0.0",
+      "intent_id": "int_s2000_vs_rivals",
+      "intent_version": 1,
+      "scope": "product",
+      "brand_id": "brand_solix",
+      "intent_name": "S2000 vs Rivals",
+      "persona_id": "persona_camper_overlander",
+      "scenario_id": "scenario_legacy_s2000_vs_rivals",
+      "scenario_type": "final_shelf_comparison",
+      "buyer_stage": "Vendor Evaluation",
+      "intent_category": "Vendor Comparison",
+      "persona": "Camper/Overlander",
+      "pain_point": "Cannot tell which power station wins on capacity and runtime",
+      "country": "AU",
+      "language": "en",
+      "prompts": [
+        {
+          "prompt_id": "prompt_how_does_the_solix_s2000_compare_to_ecoflow_and_jackery_rivals",
+          "text": "How does the Solix S2000 compare to EcoFlow and Jackery rivals?",
+          "funnel_stage": "head_to_head_comparison",
+          "branded": false,
+          "language": "en"
+        },
+        {
+          "prompt_id": "prompt_is_the_s2000_better_than_the_ecoflow_delta_2_for_overlanding",
+          "text": "Is the S2000 better than the EcoFlow Delta 2 for overlanding?",
+          "funnel_stage": "head_to_head_comparison",
+          "branded": false,
+          "language": "en"
+        }
+      ],
+      "recommended_content": {
+        "angle": "Side-by-side capacity and runtime comparison",
+        "required_proof": "not specified in the legacy record",
+        "recommended_cta": "Compare the models"
+      },
+      "landing_urls": [],
+      "sku_ids": [
+        "sku_s2000_01",
+        "sku_s2000_02"
+      ],
+      "evidence_urls": [
+        "https://www.example.com/compare/s2000-vs-delta2",
+        "https://www.example.com/compare/s2000-vs-rivals"
+      ],
+      "generation_method": "imported",
+      "measurement_status": "imported",
+      "measurement_source": "Visible GEO panel",
+      "visibility_pct": 12.5,
+      "confidence": "medium",
+      "opportunity_type": "hypothesis",
+      "demand": {
+        "keywords": [],
+        "monthly_search_volume": null,
+        "cpc": null,
+        "competition": null,
+        "status": "not_requested",
+        "source": null,
+        "enrichment_run_id": null,
+        "enrichment_version": null
+      },
+      "priority": {
+        "tier": null,
+        "volume_tier": null,
+        "fit_score": null,
+        "void_rate_pct": null,
+        "status": "unscored",
+        "unscored_reason": "volume_not_measured"
+      },
+      "review_status": "draft",
+      "merchant_edited": false
+    }
+  ]
+}
