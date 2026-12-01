@@ -559,6 +559,9 @@ test("hubs: audit and match render the library-style card grid", async ({ page }
 });
 
 test("back links: every final page returns to its parent hub", async ({ page }) => {
+  // 12 sequential navigations over pages a fresh runner may still be
+  // compiling — the default 30s budget is knife-edge under CI load.
+  test.setTimeout(90_000);
   await login(page);
   const flow: Array<[string, string]> = [
     ["/plugin/audit/readiness", "/plugin/audit"],
