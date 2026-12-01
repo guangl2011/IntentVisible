@@ -458,3 +458,64 @@ export const affiliateVisits = sqliteTable(
     index("affiliate_visits_shop_tracking_idx").on(table.shopId, table.trackingCode),
   ],
 );
+
+/**
+ * Intent Library records (correction spec §4 T3): one row per intent
+ * version, payload is the validated IntentLibraryRecordV3 JSON. Highest
+ * `intent_version` per (shop_id, intent_id) is current; re-generation
+ * writes new versions and never rewrites or deletes stored ones. The
+ * indexed columns mirror the fields the list route filters and facets
+ * on, so the filter reads never parse payloads.
+ */
+export const intentLibraryRecords = sqliteTable(
+  "intent_library_records",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    shopId: text("shop_id").notNull(),
+    intentId: text("intent_id").notNull(),
+    intentVersion: integer("intent_version").notNull(),
+    /** REVIEW_STATUSES — mirror of the payload's review_status. */
+    reviewStatus: text("review_status").notNull(),
+    /** PRIORITY_TIERS or null while unscored — mirror of payload.priority.tier. */
+    priorityTier: text("priority_tier"),
+    /** Validated IntentLibraryRecordV3 JSON. */
+    payload: text("payload").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("intent_library_records_shop_intent_version_uq").on(
+      table.shopId,
+      table.intentId,
+      table.intentVersion,
+    ),
+    index("intent_library_records_shop_idx").on(table.shopId),
+    index("intent_library_records_shop_status_idx").on(table.shopId, table.reviewStatus),
+  ],
+);
+
+/**
+ * Intent Library audit trail (correction spec §4 T3): one row per
+ * version-creating event — a merchant PATCH or a regeneration version
+ * bump — recording what changed and who changed it. Regenerations that
+ * leave content unchanged write nothing here.
+ */
+export const intentLibraryAudit = sqliteTable(
+  "intent_library_audit",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    shopId: text("shop_id").notNull(),
+    intentId: text("intent_id").notNull(),
+    /** The version this event replaced (0 for a first generation). */
+    fromVersion: integer("from_version").notNull(),
+    /** The version this event created. */
+    toVersion: integer("to_version").notNull(),
+    /** What wrote the version: "merchant_edit" or "regeneration". */
+    changeSource: text("change_source").notNull(),
+    /** The merchant PATCH fields applied, as JSON — "{}" for regenerations. */
+    patch: text("patch").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    index("intent_library_audit_shop_intent_idx").on(table.shopId, table.intentId),
+  ],
+);

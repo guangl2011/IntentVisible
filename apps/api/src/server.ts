@@ -12,17 +12,38 @@
 import { openSync, closeSync } from "node:fs";
 
 import { FetchChatAdapter, resolveProviderConfig } from "@intentvisible/intent-engine";
-import { LocalFileSnapshotStore, SystemClock } from "@intentvisible/url-extractor";
+import { LocalFileSnapshotStore, SystemClock, UrlExtractor } from "@intentvisible/url-extractor";
+import {
+  migratePluginDb,
+  openPluginDb,
+} from "@intentvisible/plugin-schema";
 
 import { AnalyzePipeline } from "./pipeline.js";
 import { InProcessQueue } from "./queue.js";
 import { MemoryJobStore, MemoryLibraryStore } from "./store.js";
-import { buildApp } from "./app.js";
+import { buildApp, type ApiDeps } from "./app.js";
 import { openShopifyDb, migrateShopifyDb } from "./shopify/db/client.js";
 import { DrizzleShopifyStore } from "./shopify/store.js";
 import { registerShopifyRoutes } from "./shopify/routes.js";
 import { decodeTokenKey } from "./shopify/secrets.js";
 import type { ShopifyApiConfig, ShopifyApiDeps } from "./shopify/runner.js";
+import { DrizzlePluginReadStore } from "./plugin/store.js";
+import { BrandKnowledgePipeline } from "./plugin/brand-knowledge/pipeline.js";
+import {
+  DrizzleBrandKnowledgeStore,
+  MemoryBrandKnowledgeJobStore,
+} from "./plugin/brand-knowledge/store.js";
+import { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-store.js";
+import { MarketingMapPipeline } from "./plugin/marketing-map/pipeline.js";
+import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
+import { DrizzleProductInventoryStore } from "./plugin/product-inventory/store.js";
+import {
+  DEFAULT_INVENTORY_CRAWLER_OPTIONS,
+  RobotsAwareInventoryCrawler,
+} from "./plugin/product-inventory/crawler.js";
+import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
+import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
+import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
 
 async function main(): Promise<void> {
   const model = process.env.LLM_MODEL;
@@ -40,6 +61,11 @@ async function main(): Promise<void> {
   const jobStore = new MemoryJobStore();
   const libraryStore = new MemoryLibraryStore();
   const queue = new InProcessQueue(1);
+  const llmAdapter = new FetchChatAdapter({
+    baseUrl: provider.config.baseUrl,
+    apiKey: provider.config.apiKey,
+    model: provider.config.model,
+  });
   const pipeline = new AnalyzePipeline({
     jobStore,
     libraryStore,
@@ -49,11 +75,7 @@ async function main(): Promise<void> {
       fetchImpl: fetch,
       snapshotStore: new LocalFileSnapshotStore(snapshotRoot),
     },
-    llmAdapter: new FetchChatAdapter({
-      baseUrl: provider.config.baseUrl,
-      apiKey: provider.config.apiKey,
-      model: provider.config.model,
-    }),
+    llmAdapter,
   });
 
   // ── Shopify surfaces (composed when fully configured) ──
@@ -67,11 +89,20 @@ async function main(): Promise<void> {
     console.log(`shopify surfaces enabled (Admin API ${shopifyDeps.config.apiVersion})`);
   }
 
+  // ── Live plugin research stack (mounted when PLUGIN_DATABASE_PATH is set) ──
+  const livePluginDeps = await livePluginDepsFromEnv(queue, llmAdapter, snapshotRoot);
+  if (livePluginDeps !== null) {
+    console.log("plugin research stack enabled (PLUGIN_DATABASE_PATH set)");
+  } else {
+    console.log("plugin research stack disabled (set PLUGIN_DATABASE_PATH to enable)");
+  }
+
   const app = buildApp({
     pipeline,
     jobStore,
     libraryStore,
     shopifyStore: shopifyDeps?.store,
+    ...livePluginDeps,
   });
   if (shopifyDeps !== null) {
     registerShopifyRoutes(app, shopifyDeps);
@@ -80,6 +111,97 @@ async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? 3000);
   await app.listen({ port, host: "0.0.0.0" });
   console.log(`intent-visible api listening on :${port}`);
+}
+
+/**
+ * Builds the live plugin research stack (correction spec §4 T3): the
+ * Brand Knowledge → Marketing Map → Intent Library chain over one plugin
+ * database, plus the live compat read of /v1/plugin/shops/:shop_id/intents
+ * (mounted by buildApp through the returned deps). Null when
+ * PLUGIN_DATABASE_PATH is unset — the plugin surfaces then do not mount
+ * at all, and no fixture seed exists on this entrypoint ever.
+ */
+async function livePluginDepsFromEnv(
+  queue: InProcessQueue,
+  llmAdapter: FetchChatAdapter,
+  snapshotRoot: string,
+): Promise<
+  Pick<ApiDeps, "brandKnowledge" | "marketingMap" | "productInventory" | "intentLibrary"> | null
+> {
+  const dbPath = process.env.PLUGIN_DATABASE_PATH;
+  if (dbPath === undefined) {
+    return null;
+  }
+  const filePath = dbPath.startsWith("file:") ? dbPath.slice("file:".length) : null;
+  if (filePath !== null) {
+    closeSync(openSync(filePath, "a"));
+  }
+  const clock = new SystemClock();
+  const pluginDb = openPluginDb(dbPath);
+  await migratePluginDb(pluginDb);
+
+  const shops = new DrizzlePluginReadStore(pluginDb);
+  const brandKnowledgePipeline = new BrandKnowledgePipeline({
+    kbStore: new DrizzleBrandKnowledgeStore(pluginDb),
+    jobStore: new MemoryBrandKnowledgeJobStore(),
+    fileStore: new KnowledgeFileStore(
+      new LocalFileSnapshotStore(`${snapshotRoot}-kb-files`),
+      clock,
+    ),
+    extractor: new UrlExtractor(
+      {},
+      {
+        clock,
+        fetchImpl: fetch,
+        snapshotStore: new LocalFileSnapshotStore(`${snapshotRoot}-kb-snapshots`),
+      },
+    ),
+    llmAdapter,
+    queue,
+    clock,
+  });
+  const inventoryStore = new DrizzleProductInventoryStore(pluginDb);
+  const mapStore = new DrizzleMarketingMapStore(pluginDb);
+  const marketingMapPipeline = new MarketingMapPipeline({
+    mapStore,
+    readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
+    readProductInventory: (shopId) => inventoryStore.latest(shopId),
+    adapter: llmAdapter,
+    clock,
+  });
+  const intentLibraryPipeline = new IntentLibraryPipeline({
+    mapPipeline: marketingMapPipeline,
+    readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
+    readProductInventory: (shopId) => inventoryStore.latest(shopId),
+    store: new DrizzleIntentLibraryStore(pluginDb),
+    adapter: llmAdapter,
+    clock,
+    log: (...parts) => console.log(...parts),
+  });
+  const enrichmentStore = new DrizzleKeywordEnrichmentStore(pluginDb);
+
+  return {
+    brandKnowledge: { shops, pipeline: brandKnowledgePipeline },
+    marketingMap: { shops, pipeline: marketingMapPipeline },
+    productInventory: {
+      shops,
+      crawler: new RobotsAwareInventoryCrawler(DEFAULT_INVENTORY_CRAWLER_OPTIONS, {
+        clock,
+        fetchImpl: fetch,
+      }),
+      store: inventoryStore,
+      nowIso: () => clock.isoNow(),
+    },
+    intentLibrary: {
+      shops,
+      pipeline: intentLibraryPipeline,
+      readMap: (shopId) => mapStore.current(shopId),
+      readEnrichmentRun: async (shopId) => {
+        const run = await enrichmentStore.latest(shopId);
+        return run === null ? null : { id: run.id, version: run.version };
+      },
+    },
+  };
 }
 
 /**
