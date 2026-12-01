@@ -32,8 +32,9 @@ yourself — the API owns them.
   `docs/skills/references/`. No build step, no repo tooling required.
 - **HTTP dependencies (all called over plain HTTP, no SDKs):**
   1. The plugin API base `/v1/plugin/brand-knowledge` (+
-     `/v1/plugin/research/keywords/enrich`) — list in the Tool surface
-     section below.
+     `/v1/plugin/research/keywords/enrich`, `/v1/plugin/products/inventory`,
+     and the Intent Library surface `/v1/plugin/intent-library*`) — listed
+     in the Tool surface section below.
   2. `https://treg.to/call/dataforseo.*` — only ever called by the
      enrichment route on your behalf, never by you directly.
 - **Nothing is repo-bound.** The skill assumes only that the endpoints are
@@ -79,10 +80,11 @@ reference is normative for PSI modeling and scoring.
 
 ## Tool surface (IntentVisible plugin API)
 
-All routes are relative to the API base (`/v1/plugin/brand-knowledge`).
-Every response labels provenance: `generated_from_site` (researched from
-the store's public site) or `user_uploaded` (merchant-authored, replaces
-the researched KB for all downstream reads).
+All routes are relative to the API base (`/v1/plugin/brand-knowledge` and
+the other plugin surfaces below). Every response labels provenance:
+`generated_from_site` (researched from the store's public site) or
+`user_uploaded` (merchant-authored, replaces the researched KB for all
+downstream reads).
 
 ### POST /v1/plugin/brand-knowledge/generate
 
@@ -286,6 +288,96 @@ Inventory-specific typed errors:
 | `crawl_robots_disallowed` (HTTP 403) | The site's robots.txt denied the seed crawl — do NOT work around it |
 | `crawl_unreachable` (HTTP 502) | The crawl could not complete |
 
+### The Intent Library (canonical intent store)
+
+The Intent Library is the single canonical store the whole Library module
+reads: one versioned record per intent, core-schema
+`IntentLibraryRecordV3` (`packages/core-schema/src/intent-library-record-v3.ts`).
+Every record carries: `intent_id` + `intent_version`, `persona_id` /
+`scenario_id` / `scenario_type` (resolving into the pinned Marketing Map
+graph), `buyer_stage` (canonical v2 stages: `Awareness`, `Problem
+Discovery`, `Solution Research`, `Vendor Evaluation`, `Purchase`,
+`Expansion`), `intent_category` (canonical v2 categories: `Educational`,
+`Pain Point`, `Solution Research`, `Vendor Comparison`, `Pricing`, `ROI`,
+`Implementation`, `Technical`, `Compliance`, `Future Trends`), `persona`,
+`pain_point`, `evidence_urls`, `prompts` (`PromptEntry[]`: `prompt_id`,
+`text`, `funnel_stage` ∈ `category_discovery | use_case_scenario |
+head_to_head_comparison | trust_support_purchase_validation`, `branded`,
+`language`), `recommended_content` (`angle`, `required_proof`,
+`recommended_cta`), `landing_urls` (from the site-intent match run; empty
+= coverage gap), a `demand` block and a `priority` block, and the review
+lifecycle (`review_status`: `draft | approved | rejected | retired`,
+`merchant_edited`).
+
+Provenance discipline on the two measurement blocks — the same
+measured-or-absent rule the enrichment route follows:
+
+- `demand`: `{keywords, monthly_search_volume, cpc, competition, status:
+  "measured" | "no_data" | "not_requested", source: "dataforseo_measured"
+  | null, enrichment_run_id, enrichment_version}`. `measured` requires a
+  non-null volume plus the run id/version; any other status requires a
+  null volume. Absence renders "not measured" — never 0, never an LLM
+  number.
+- `priority`: `{tier: "S" | "A" | "B" | null, volume_tier, fit_score,
+  void_rate_pct, status: "scored" | "unscored", unscored_reason?}`. The
+  tier is derived only by intent-engine's `derivePriorityTier` (Stage
+  A.4); a record missing any input is `unscored` with tier `null` and a
+  machine-readable reason. Producers never author a tier.
+
+#### POST /v1/plugin/intent-library/generate
+
+Request: `{"shop_id": "..."}` → `202 {"job": {...}}`. One async job runs
+the whole chain: Marketing Map modeling (PSI, Stage A.2) → intent
+expansion → demand enrichment → S/A/B priority → buyer-voice prompts.
+Poll `GET /v1/plugin/intent-library/jobs/:job_id`. A second generate
+while one runs is `409 generation_in_progress`.
+
+#### GET /v1/plugin/intent-library?shop_id=...&stage=&category=&persona_id=&priority=&review_status=
+
+Returns `{shop_id, schema_version, count, records, facet_counts, pinned}`.
+Filters (all optional): `stage` (buyer stage), `category` (intent
+category), `persona_id`, `priority` (`S`/`A`/`B` or `unscored`),
+`review_status`. `facet_counts` count the shop's whole library, not the
+filtered slice; `pinned` carries the map/KB/inventory/enrichment ids and
+versions the library was generated from. Every response carries a
+`data_mode` header — the Demo banner on the Library pages derives from
+it.
+
+#### GET /v1/plugin/intent-library/:intent_id?shop_id=...
+
+Returns `{record, chain}` — the record plus the full evidence chain:
+pinned map, persona and scenario as modeled in the graph, the record's
+prompts, its `landing_urls`, and the audit rows of merchant edits.
+
+#### PATCH /v1/plugin/intent-library/:intent_id?shop_id=...
+
+Editable fields: `intent_name`, `pain_point`, `prompts`,
+`recommended_content`, `review_status`. A patch writes a new record
+version plus an audit row; `merchant_edited` fields survive
+regeneration.
+
+#### GET /v1/plugin/intent-library/export?shop_id=...&format=yaml|json|csv
+
+Deterministic v3 renderers (no LLM, no network): YAML per the PSI
+framework reference §3, JSON per the product plan §4.1, CSV. Every
+measured number carries its provenance label; absence renders "not
+measured". Competitors come from the pinned map's graph — never invented.
+
+#### GET /v1/plugin/shops/:shop_id/intents (compat read)
+
+Keeps its URL but reads the intent library in live mode (`{shop_id,
+data_mode: "live", schema_version, count, intents}` — the v1 payload
+shape is not reproduced). The fixture seed is served only in fixtures
+mode, behind the Demo banner.
+
+Intent-library typed errors (same `{"error":{"reason","detail"}}`
+envelope): `generation_in_progress` (409), `kb_missing` (409 — generate
+the Brand Knowledge Base first), `map_llm_unavailable` /
+`map_llm_invalid_output` (502), `map_evidence_insufficient` (422 —
+fewer than 3 personas survived validation; what survived is returned,
+never padded), `llm_unavailable` / `llm_invalid_output` (502),
+`expansion_empty` (422), plus the shared `invalid_request` / `not_found`.
+
 ### Typed errors
 
 Every error is `{"error":{"reason","detail"}}` — never a bare 500.
@@ -330,7 +422,11 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
    other consumer, read the KB through
    `GET /v1/plugin/brand-knowledge?shop_id=...`. Treat it as the merchant
    context of record and carry its `provenance` label into anything you
-   produce from it.
+   produce from it. The Intent Library is the downstream consumer of
+   record: `POST /v1/plugin/intent-library/generate` models the KB into
+   the PSI Marketing Map and expands it into canonical
+   `IntentLibraryRecordV3` intents (see the Intent Library section in the
+   Tool surface).
 6. **Enrich with search demand (v2).** With the KB ready, harvest the
    keyword candidates it implies — product terms, pain phrases, the
    persona AI-search language fingerprints from the PSI modeling below —
@@ -339,7 +435,10 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
    `competition`, `monthly_history`, and SERP rows as the demand and
    competitive evidence base for PSI modeling and priority scoring;
    keywords without data are `no_data` — carry that forward as
-   "unmeasured", never as zero demand.
+   "unmeasured", never as zero demand. Inside the Intent Library these
+   measurements land in each record's `demand` block; the library
+   generate job runs this enrichment itself (T4), so a manual enrichment
+   run is only needed outside the library chain.
 7. **Enumerate the product landing-page inventory (v2).** When Product &
    SKU management (or the site-intent matcher) needs the merchant's
    product pages, run `POST /v1/plugin/products/inventory` and read the
@@ -407,7 +506,10 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
 ## PSI framework methodology (v2 — Persona, Scenario, Intent)
 
 Follow this methodology after the KB is ready and search-demand
-enrichment has run. The normative reference is
+enrichment has run. Its output is what the Intent Library generate job
+produces and stores as canonical `IntentLibraryRecordV3` records — the
+steps below describe the model; the library API (Tool surface above) is
+where the result lives and is read. The normative reference is
 [docs/skills/references/psi-framework.md](../references/psi-framework.md);
 this section adapts its five-step standard to the API surface above.
 In the generative-search era (GEO/AEO), models match buyers through
@@ -453,22 +555,27 @@ Slice the persona's day (or year) into the three decision scenes:
 
 ### Step 4 — Intent classification (double taxonomy)
 
-Classify every prompt against both vocabularies, one value each — the
-same taxonomies the intent pipeline uses:
+Classify every intent against both canonical vocabularies, one value
+each — the same enums the Intent Library record carries (`BUYER_STAGES_V2`
+/ `INTENT_CATEGORIES_V2` in `packages/core-schema`); never free text:
 
-**Buyer stage** (single-select): `Awareness` (mechanism literacy) →
-`Problem Discovery` (naming the problem) → `Solution Research`
+**Buyer stage** (`buyer_stage`, single-select): `Awareness` (mechanism
+literacy) → `Problem Discovery` (naming the problem) → `Solution Research`
 (ingredient/option surveys) → `Vendor Evaluation` (brand-vs-brand
 comparisons) → `Purchase` (refunds, coupons, avoidance-of-pitfalls) →
 `Expansion` (repurchase cycles, recommendations).
 
-**Intent category** (single-select): `Pain Point`, `Educational`,
-`Solution Research`, `Vendor Comparison`, `Pricing`, `Compliance`
-(safety/qualification/avoidance-of-pitfalls).
+**Intent category** (`intent_category`, single-select): `Educational`,
+`Pain Point`, `Solution Research`, `Vendor Comparison`, `Pricing`, `ROI`,
+`Implementation`, `Technical`, `Compliance`, `Future Trends`.
 
 ### Step 5 — Priority scoring: Priority = f(Volume, Fit, Gap)
 
-Grade every intent S / A / B from measured evidence only:
+Grade every intent S / A / B from measured evidence only. In the library
+record this is the `priority` block: `tier` ∈ `S | A | B | null`, derived
+only by intent-engine's `derivePriorityTier` (Stage A.4) — you never
+author a tier by hand. A record missing any input is `unscored` with a
+machine-readable `unscored_reason`:
 
 - **S (act now)** — demand is high, the business fit is strong, and no
   single competitor monopolizes the AI answers (per the reference:
@@ -480,15 +587,20 @@ Grade every intent S / A / B from measured evidence only:
 
 Evidence rules, no exceptions:
 
-- **Volume must be measured.** Every volume claim in an S/A/B
-  justification cites the enrichment run (`run_id`, `version`,
-  `search_volume`, `monthly_history`). A `no_data` keyword is scored as
-  unmeasured — state "no DataForSEO data", never guess or write 0.
+- **Volume must be measured.** Every volume claim cites the enrichment
+  run and lands in the record's `demand` block (`enrichment_run_id`,
+  `enrichment_version`, `monthly_search_volume`, `cpc`, `competition`,
+  `source: "dataforseo_measured"`). A `no_data` keyword leaves
+  `demand.status` at `no_data` with a null volume — scored as unmeasured
+  (`unscored_reason: "volume_not_measured"`); state "no DataForSEO
+  data", never guess or write 0.
 - **Gap must be SERP-evidenced.** Competitor-gap claims cite the
   organic SERP rows (positions, domains) from the same run, plus — where
   run — the labeled AI visibility baseline. No SERP evidence, no gap
-  claim.
-- **Fit is argued from the KB**, with its own provenance chain intact.
+  claim; without a measured void rate the record stays unscored
+  (`gap_not_measured`) — never a substituted default.
+- **Fit is argued from the KB**, with its own provenance chain intact
+  (`fit_score` is `llm_estimated`, labeled as such).
 
 ### Export format
 
@@ -496,6 +608,10 @@ Structured per-intent records (prompt, visibility, buyer stage, intent
 category, persona, scenario context, source platform, date, competitor
 benchmarks, recommended content strategy) follow the YAML template in
 the reference document, section 3 — the BUYER INTENT GEO EXPORT SPEC.
-Visibility values in exports carry their provenance label
-(`ai_visibility_baseline` for spot checks); volume values carry
-`dataforseo_measured` with the enrichment run they came from.
+On the API the deterministic renderers live behind
+`GET /v1/plugin/intent-library/export?shop_id=...&format=yaml|json|csv`
+(YAML per the reference §3, JSON per the product plan §4.1, CSV) — never
+hand-render an export. Visibility values in exports carry their
+provenance label (`ai_visibility_baseline` for spot checks); volume
+values carry `dataforseo_measured` with the enrichment run they came
+from; an unmeasured value renders "not measured", never 0.

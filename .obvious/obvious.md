@@ -2,9 +2,47 @@
 
 Buyer Intent Library (BIL), externally branded IntentVisible. Pipeline v2 adds
 the three-stage PSI pipeline (Marketing Graph → Prompt Engine & Monitoring →
-Buyer Intent Lib) on top of the v1 core engine. Source of truth: blueprint
-"IntentVisible Pipeline v2" (art_9zAvKcEq); see `docs/verification-report.md`
-for how each of the 13 spec criteria is verified.
+Buyer Intent Lib) on top of the v1 core engine. The Intent Library correction
+spec (`docs/spec/intent-library-correction-spec.md`) is authoritative for the
+Library module — the canonical record is `IntentLibraryRecordV3` and the
+plugin Library reads it (see "Canonical intent model" below). Source of
+truth: blueprint "IntentVisible Pipeline v2" (art_9zAvKcEq); see
+`docs/verification-report.md` for how each of the 13 spec criteria is
+verified.
+
+## Canonical intent model
+
+The canonical intent model is core-schema `IntentLibraryRecordV3`
+(`packages/core-schema/src/intent-library-record-v3.ts`, correction spec
+`docs/spec/intent-library-correction-spec.md` §3). Every Library surface —
+Buyer Intent Report, Marketing Map view, Product Landing Pages,
+site-visibility prompt reads, exports — reads that one record; the
+plugin-local graph is a view over the core-schema MarketingGraph, never a
+second model. `apps/api/src/plugin/marketing-map/graph.ts` (the old
+plugin-local node shapes — bullet-split personas, round-robin scenario
+bindings, hard-coded intents) is **removed**: the file survives only as a
+read-time migrator that marks stored pre-T2 maps `legacy: true` and prompts
+regeneration. Do not extend a plugin-local intent shape; extend the
+core-schema record in a dedicated schema PR.
+
+The five principles of the correction spec §2 are non-negotiable:
+
+1. **One intent model.** The canonical record is core-schema
+   (`IntentRecordV2` → `IntentLibraryRecordV3`). The plugin-local
+   `SearchIntentNode` is a view derived from it, or deleted. No third model.
+2. **Evidence or assumption, never silent.** Every persona trait, scenario
+   description and intent cites evidence URLs from the KB/crawl registry, or
+   is flagged `assumption: true` and rendered as such in the UI.
+3. **Measured or absent.** Volume comes only from a keyword-enrichment run
+   (`dataforseo_measured`, with `run_id`). No data ⇒ `null` + `no_data`,
+   rendered "not measured", never 0 and never an LLM number. LLM demand
+   guesses are allowed only as `tier` with `data_mode: "llm_estimated"`.
+4. **Provenance labels tell the truth.** Deterministic code ⇒
+   `deterministic`; LLM output ⇒ `llm_generated` (with model id); measured ⇒
+   `dataforseo_measured` / `treg_measured`. Never stamp `llm_simulated` on
+   data no LLM produced.
+5. **Live mode never shows fixtures.** Fixture/seed data is served only by
+   `dev:fixtures` and must render a visible "Demo data" banner.
 
 ## Stack and runtime matrix
 
@@ -12,7 +50,14 @@ for how each of the 13 spec criteria is verified.
 - Packages: `packages/*` + `apps/*`; all tests via Vitest
 - Schema contract: Draft 2020-12 JSON Schemas + generated TS types
   (`scripts/generate-types.mjs`, checked by `pnpm generate:check`) + Zod
-  runtime validation
+  runtime validation. v3 (correction spec §3) adds the canonical
+  `IntentLibraryRecordV3` (`intent-library-record-v3.ts`): the `demand`
+  block (measured-or-absent volume, decoupled from visibility — the F6
+  fix), the derived-only `priority` block (`derivePriorityTier` or
+  `unscored` + reason), `PromptEntry[]` with the four funnel stages,
+  `recommended_content`, `landing_urls`, and the merchant review lifecycle
+  (`review_status`, `merchant_edited`); plus the legacy readers that map v2
+  records and the plugin seed's intent units to v3.
 - LLM: provider-agnostic adapter; live provider is Google Gemini via
   OpenAI-compatible endpoint. ALL fixture-based tests never call the network —
   every v2 stage runs on recorded fixtures in CI.
@@ -113,7 +158,17 @@ If you run a `next build` locally, note it rewrites the tracked
   Shopify install), gate endpoints (list/approve/edit/reject/timeout),
   recurring monitoring scheduler with usage guard, lib publish with
   provenance-complete version bumps, provider-configuration surface
-  (default `llm`).
+  (default `llm`). The plugin Library surface (correction spec T2–T7,
+  `src/plugin/`): Brand Knowledge; Marketing Map generation via
+  intent-engine Stage A.2 over the core-schema MarketingGraph — the old
+  plugin-local graph shapes in `marketing-map/graph.ts` are REMOVED, the
+  file is now only the legacy-map read-time migrator (legacy maps are
+  marked `legacy: true` and prompt regeneration, never faked); the Intent
+  Library (`intent-library/`: generate job, list/detail/patch, export) with
+  demand enrichment + derived S/A/B priority and buyer-voice prompts
+  written into the records; and site-intent matching that feeds
+  `landing_urls` from library records. Live mode never serves the fixture
+  seed.
 - `apps/web` — Next.js app: two-step post-install onboarding (install status,
   country/language selectors defaulting USA/English), Gate 1–3 review screens,
   metrics dashboard, published-lib browser, human decision / agent outcome
@@ -144,11 +199,35 @@ installed → crawling → research → modeling → estimating
 - A monitoring plan belongs to exactly one market (country + language); a
   market change re-baselines, never mixes.
 
+### Intent Library (correction spec, v3)
+
+- `apps/api/src/plugin/intent-library/` — the canonical store and its API:
+  `POST /v1/plugin/intent-library/generate` (async job running the T2 → T3
+  → T4 → T5 chain), `GET /v1/plugin/intent-library/jobs/:job_id`,
+  `GET /v1/plugin/intent-library` (filters `stage`/`category`/`persona_id`/
+  `priority`/`review_status`, facet counts, pinned map/KB/inventory/
+  enrichment versions), `GET /v1/plugin/intent-library/:intent_id`
+  (record + full evidence chain), `PATCH /v1/plugin/intent-library/:intent_id`
+  (edit + review status, new version + audit row),
+  `GET /v1/plugin/intent-library/export?shop_id&format=yaml|json|csv`, and
+  the compat read `GET /v1/plugin/shops/:shop_id/intents` (library-backed
+  in live mode, seed only in fixtures mode). Every response carries a
+  `data_mode` header; the Demo banner on the Library pages derives from it.
+
 ### Docs
 
 - `docs/verification-report.md` — spec acceptance verification with evidence
   (13 v2 criteria + pointers to the v1 report in git history).
-- `docs/plan/`, `docs/spec/` — product plan and v1 spec.
+- `docs/plan/`, `docs/spec/` — product plan and v1 spec;
+  `docs/spec/intent-library-correction-spec.md` — the Library correction
+  spec (v3, T1–T8).
+- `docs/skills/` — the portable agent skills (Anthropic convention):
+  `site-research/` (Brand Knowledge + demand enrichment + PSI procedure),
+  `site-intent/` (intent↔page matching), `site-audit/`,
+  `geo-audit-report-format/`, and the normative PSI reference
+  `references/psi-framework.md`. The skill contract tests in `apps/api`
+  assert the documented endpoints exist on the live app — update the
+  SKILL.md files whenever a route changes.
 
 ## Local verification steps (evidence)
 
