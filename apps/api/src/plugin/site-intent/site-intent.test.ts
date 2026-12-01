@@ -362,6 +362,7 @@ describe("POST /v1/plugin/site-intent/match + GET /v1/plugin/site-intent", () =>
         clock: fixedClock,
         ...(overrides?.llm ? { llm: overrides.llm } : {}),
       }),
+      dataMode: "llm_simulated",
     });
     return app;
   }

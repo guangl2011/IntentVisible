@@ -18,6 +18,8 @@
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply } from "fastify";
 
+import type { RunDataMode } from "@intentvisible/core-schema";
+
 import type { PluginReadStore } from "../store.js";
 import type { SiteIntentPipeline } from "./pipeline.js";
 import { SITE_INTENT_MODES, type SiteIntentErrorBody, type SiteIntentErrorReason, type SiteIntentMatchRun } from "./types.js";
@@ -26,6 +28,8 @@ export interface SiteIntentDeps {
   /** Shop lookup — the same Drizzle read store the plugin surface uses. */
   shops: Pick<PluginReadStore, "getShop">;
   pipeline: SiteIntentPipeline;
+  /** The mode of the served data — the `data_mode` header the web reads. */
+  dataMode: RunDataMode;
 }
 
 type MatchErrorReason = Extract<SiteIntentErrorReason, "invalid_request" | "not_found" | "map_missing" | "inventory_missing" | "llm_unavailable" | "llm_invalid_output">;
@@ -91,6 +95,7 @@ function runResponse(run: SiteIntentMatchRun): unknown {
  */
 export function registerSiteIntentRoutes(app: FastifyInstance, deps: SiteIntentDeps): void {
   app.post("/v1/plugin/site-intent/match", async (request, reply) => {
+    reply.header("data_mode", deps.dataMode);
     const body = MatchBodySchema.safeParse(request.body);
     if (!body.success) {
       return fail(reply, 400, "invalid_request", firstIssue(body.error));
@@ -111,6 +116,7 @@ export function registerSiteIntentRoutes(app: FastifyInstance, deps: SiteIntentD
   });
 
   app.get("/v1/plugin/site-intent", async (request, reply) => {
+    reply.header("data_mode", deps.dataMode);
     const query = ShopQuerySchema.safeParse(request.query);
     if (!query.success) {
       return fail(reply, 400, "invalid_request", firstIssue(query.error));

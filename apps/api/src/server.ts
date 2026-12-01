@@ -265,10 +265,12 @@ async function livePluginDepsFromEnv(
         const run = await enrichmentStore.latest(shopId);
         return run === null ? null : { id: run.id, version: run.version };
       },
+      dataMode: "provider_measured",
     },
     siteIntent: {
       shops,
       pipeline: siteIntentPipeline,
+      dataMode: "provider_measured",
     },
   };
 }
