@@ -47,11 +47,13 @@ export const BRAND_KNOWLEDGE_PROVENANCES = ["generated_from_site", "user_uploade
 
 /**
  * Where the current marketing map came from. Phase I maps are always
- * derived deterministically from the shop's Brand Knowledge base — there
- * is no other sanctioned source yet, so the vocabulary has one member
- * and every map response carries it.
+ * derived from evidence-backed Stage A modeling over the Brand Knowledge
+ * base and product inventory — `llm_generated` marks a map the LLM passes
+ * produced (model id in the graph's provenance), `generated_from_kb` is
+ * the pre-T2 deterministic derivation kept for stored legacy maps, and
+ * every map response carries the label.
  */
-export const MARKETING_MAP_PROVENANCES = ["generated_from_kb"] as const;
+export const MARKETING_MAP_PROVENANCES = ["generated_from_kb", "llm_generated"] as const;
 
 /**
  * Provenance vocabularies for the site-visibility surface. Prompt sets are

@@ -38,14 +38,10 @@ import type {
   VisibilityRun,
 } from "./types.js";
 
-/** The Marketing Map read seam — the MarketingMapPipeline.current shape. */
-import type { MarketingMapGraph } from "../marketing-map/graph.js";
+/** The Marketing Map read seam — the DrizzleMarketingMapStore.current shape. */
+import type { StoredMarketingMapEntry } from "../marketing-map/graph.js";
 
-export type MarketingMapReader = (shopId: string) => Promise<{
-  id: string;
-  version: number;
-  graph: MarketingMapGraph;
-} | null>;
+export type MarketingMapReader = (shopId: string) => Promise<StoredMarketingMapEntry | null>;
 
 /** The seam the real TregAiSearchClient satisfies; tests script a fake. */
 export type TregAiSearch = {
@@ -108,9 +104,18 @@ export class VisibilityPromptsPipeline {
         detail: "no marketing map for this shop yet — generate one from the brand knowledge base first",
       };
     }
+    if (mapEntry.map.kind === "legacy") {
+      // A stored pre-T2 map: never templated from — regeneration is the repair.
+      return {
+        ok: false,
+        reason: "map_missing",
+        detail:
+          "the stored marketing map is in the retired format — regenerate it from the brand knowledge base first",
+      };
+    }
 
     const derived = generatePrompts({
-      graph: mapEntry.graph,
+      graph: mapEntry.map.graph,
       brand: input.brand,
       competitors: input.competitors,
       language: input.language,

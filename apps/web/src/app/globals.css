@@ -2056,6 +2056,85 @@ button.danger:disabled {
   letter-spacing: 0.04em;
 }
 
+/* Assumption chip — the explicit mark an uncited trait carries. */
+.mm-chip-assumption {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--iv-warning-border, #e6c07b);
+  background: var(--iv-warning-soft, #fdf6e3);
+  color: var(--iv-warning-text, #7a5b12);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Evidence button — opens the trait's URL list in the drawer. */
+.mm-evidence-open {
+  align-self: flex-start;
+  border: 1px solid var(--iv-border);
+  background: var(--iv-surface-sunk, transparent);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+/* Evidence drawer — the trait's cited URLs, opened over the board. */
+.mm-evidence-drawer {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  top: 0;
+  width: min(420px, 90vw);
+  background: var(--iv-surface);
+  border-left: 1px solid var(--iv-border);
+  box-shadow: var(--iv-shadow);
+  padding: var(--iv-space-4);
+  overflow-y: auto;
+  z-index: 40;
+}
+
+.mm-evidence-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--iv-space-2);
+}
+
+.mm-evidence-drawer-claim {
+  color: var(--iv-text-subdued);
+  font-size: 0.85rem;
+}
+
+.mm-evidence-urls {
+  margin: var(--iv-space-2) 0 0;
+  padding-left: var(--iv-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--iv-space-2);
+  word-break: break-all;
+}
+
+/* The intent↔page match run's records, unbound to personas/scenarios. */
+.mm-intent-records {
+  flex: 1 0 240px;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--iv-space-3);
+}
+
+.mm-intent-records-head {
+  margin: 0;
+  padding: var(--iv-space-2) var(--iv-space-3);
+  border-radius: var(--iv-radius);
+  background: var(--iv-brand-soft);
+  color: var(--iv-brand);
+  font-size: 0.9rem;
+}
+
+
 /* --- Site Audit report (§00–§11 GEO audit) --- */
 .iv-sa-report {
   display: flex;

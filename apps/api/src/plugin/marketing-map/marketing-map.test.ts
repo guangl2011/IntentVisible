@@ -1,77 +1,67 @@
 /**
- * Tests for the three-column Marketing Map (task todo_oBPlfDeh): the
- * generator emits no optimization_units and stamps schema_version 2.0.0,
- * a stored v1 graph reads back as a valid v2 graph without crashing, and
- * GET /v1/plugin/marketing-map never serves an optimization_units field.
- * All stores are in-memory — no database, no network, no LLM.
+ * Tests for the PSI-based Marketing Map (correction spec §4 T2): the
+ * pipeline runs intent-engine's KB-adapted Stage A modeling over a
+ * recorded Solix KB fixture, every model output is a recorded fixture —
+ * no test touches the network or a real provider — and the typed
+ * failure/warning contract (kb_missing, inventory_missing warn-only,
+ * llm_unavailable, llm_invalid_output, evidence_insufficient) plus
+ * idempotent regeneration and the read-time legacy marker are all
+ * asserted exactly.
  */
 
 import { describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 
+import type { LlmAdapter, LlmRequest } from "@intentvisible/intent-engine";
+import { LlmError } from "@intentvisible/intent-engine";
+import { MarketingGraphSchema } from "@intentvisible/core-schema";
+
 import type { BrandKnowledgeContent } from "../brand-knowledge/types.js";
-import { deriveMarketingMapGraph } from "./generate.js";
-import { MarketingMapGraphSchema, migrateV1Graph, type MarketingMapGraph } from "./graph.js";
-import { MarketingMapPipeline, mapContentKey, type MarketingMapPipelineDeps } from "./pipeline.js";
+import { parseStoredMap } from "./graph.js";
+import { MarketingMapPipeline, type MarketingMapPipelineDeps } from "./pipeline.js";
 import type { MarketingMapEntry, MarketingMapStore } from "./store.js";
 import { registerMarketingMapRoutes } from "./routes.js";
+import {
+  RECORDED_ABOUT_URL,
+  RECORDED_FAQ_URL,
+  RECORDED_MODEL,
+  RECORDED_NOW,
+  RECORDED_SHOP,
+  RECORDED_S2000_URL,
+  recordedEntityResponse,
+  recordedInventory,
+  recordedKb,
+  recordedPersonas,
+  recordedPersonasEnvelope,
+  recordedStageAResponses,
+} from "./recorded-fixture.js";
 
-const SHOP = "shop_map_test";
+const SHOP = RECORDED_SHOP;
+const MODEL = RECORDED_MODEL;
+const FIXED_NOW = RECORDED_NOW;
 
-const KB: BrandKnowledgeContent = {
-  kb_id: "kb_map_test",
-  version: 3,
-  provenance: "user_uploaded",
-  source: "https://solix-demo.example.com",
-  char_count: 400,
-  created_at: "2026-11-29T00:00:00.000Z",
-  markdown: [
-    "# Brand Profile",
-    "Solix Demo — portable power stations for camping and home backup.",
-    "",
-    "## Audiences",
-    "- RV boondocker — runs a 12V fridge off a portable power station overnight.",
-    "",
-    "## Products & Offerings",
-    "- S2000 portable power station — 12V fridge runtime for multi-day trips.",
-    "",
-    "## Key Constraints",
-    "- Wh capacity must cover 10+ hours of compressor cycling.",
-  ].join("\n"),
-};
+const ABOUT_URL = RECORDED_ABOUT_URL;
+const FAQ_URL = RECORDED_FAQ_URL;
+const S2000_URL = RECORDED_S2000_URL;
+const KB = recordedKb();
+const INVENTORY = recordedInventory();
 
-const FIXED_NOW = "2026-11-29T12:00:00.000Z";
-
-/** A v1 row as the demo shop has it: v1 stamp plus a units array. */
-function storedV1Graph(): Record<string, unknown> {
-  const graph = deriveOk();
+/** Scripted adapter: explicit responses per call, then a typed failure. */
+function scriptedAdapter(responses: string[]): LlmAdapter {
+  let call = 0;
   return {
-    ...graph,
-    schema_version: "1.0.0",
-    optimization_units: [
-      {
-        unit_id: "unit_legacy",
-        intent_id: graph.intents[0]?.intent_id,
-        landing_page_url: "https://solix-demo.example.com",
-        visibility_pct: 42,
-        prompt_count: 3,
-        articles_count: 1,
-        status: "needs_optimization",
-        data_mode: "llm_simulated",
-        provenance: "generated_from_kb",
-      },
-    ],
+    complete: async (_request: LlmRequest) => {
+      const text = responses[call];
+      call += 1;
+      if (text === undefined) {
+        throw new LlmError("unreachable", "no more scripted responses", false);
+      }
+      return { text, model: MODEL };
+    },
   };
 }
-
-function deriveOk(): MarketingMapGraph {
-  const derived = deriveMarketingMapGraph({ shopId: SHOP, kb: KB, mapVersion: 1, generatedAt: FIXED_NOW });
-  if (!derived.ok) {
-    throw new Error(`derivation failed: ${derived.detail}`);
-  }
-  return derived.graph;
-}
+const fixedClock = { nowMs: () => Date.parse(FIXED_NOW), isoNow: () => FIXED_NOW, sleep: async () => {} };
 
 /** In-memory MarketingMapStore — one entry per shop, highest version wins. */
 class MemoryMapStore implements MarketingMapStore {
@@ -92,123 +82,354 @@ class MemoryMapStore implements MarketingMapStore {
   }
 }
 
-const fixedClock = { nowMs: () => Date.parse(FIXED_NOW), isoNow: () => FIXED_NOW, sleep: async () => {} };
-
-function makePipeline(store: MemoryMapStore): MarketingMapPipeline {
-  const deps: MarketingMapPipelineDeps = {
+function makePipeline(
+  store: MemoryMapStore,
+  overrides?: Partial<MarketingMapPipelineDeps>,
+): MarketingMapPipeline {
+  return new MarketingMapPipeline({
     mapStore: store,
     readBrandKnowledge: async () => KB,
+    readProductInventory: async () => INVENTORY,
+    adapter: scriptedAdapter(recordedStageAResponses()),
     clock: fixedClock,
-  };
-  return new MarketingMapPipeline(deps);
+    ...overrides,
+  });
 }
 
-describe("deriveMarketingMapGraph — three columns, schema 2.0.0", () => {
-  it("emits no optimization_units and stamps schema_version 2.0.0", () => {
-    const graph = deriveOk();
-    expect(graph.schema_version).toBe("2.0.0");
-    expect("optimization_units" in graph).toBe(false);
+function expectOk(outcome: Awaited<ReturnType<MarketingMapPipeline["generate"]>>): Extract<
+  Awaited<ReturnType<MarketingMapPipeline["generate"]>>,
+  { ok: true }
+> {
+  if (!outcome.ok) {
+    throw new Error(`expected ok, got ${outcome.reason}: ${outcome.detail}`);
+  }
+  return outcome;
+}
+
+describe("MarketingMapPipeline.generate — PSI modeling over the KB", () => {
+  it("models the recorded Solix KB fixture into a core-schema graph", async () => {
+    const store = new MemoryMapStore();
+    const outcome = expectOk(await makePipeline(store).generate(SHOP));
+
+    // Schema gate: the graph satisfies the core MarketingGraphSchema.
+    expect(() => MarketingGraphSchema.parse(outcome.map)).not.toThrow();
+    // 3–4 personas, six fields each.
+    expect(outcome.map.personas.length).toBeGreaterThanOrEqual(3);
+    expect(outcome.map.personas.length).toBeLessThanOrEqual(4);
+    for (const persona of outcome.map.personas) {
+      expect(persona.archetype.length).toBeGreaterThan(0);
+      expect(persona.demographics.text.length).toBeGreaterThan(0);
+      expect(persona.core_frustrations.length).toBeGreaterThan(0);
+      expect(persona.cognitive_biases.length).toBeGreaterThan(0);
+      expect(persona.decision_triggers.length).toBeGreaterThan(0);
+      expect(persona.ai_language_fingerprint.text.length).toBeGreaterThan(0);
+    }
+    // Exactly 3 scenarios per persona, one per MECE type, distinct.
+    const types = new Set(outcome.map.scenarios.map((scenario) => scenario.scenario_type));
+    expect(outcome.map.scenarios).toHaveLength(9);
+    expect(types).toEqual(new Set(["daily_pain", "acute_trigger", "final_shelf_comparison"]));
+    for (const persona of outcome.map.personas) {
+      const own = outcome.map.scenarios.filter((scenario) => scenario.persona_id === persona.persona_id);
+      expect(own.map((scenario) => scenario.scenario_type).sort()).toEqual([
+        "acute_trigger",
+        "daily_pain",
+        "final_shelf_comparison",
+      ]);
+    }
+    // No product name used as a scenario name.
+    for (const scenario of outcome.map.scenarios) {
+      expect(scenario.scenario_id).not.toMatch(/s2000/i);
+      expect(scenario.description.text).not.toMatch(/S2000/);
+    }
+    // Evidence-or-assumption: every non-assumption trait cites a registry URL.
+    const registry = new Set([ABOUT_URL, FAQ_URL, S2000_URL]);
+    for (const persona of outcome.map.personas) {
+      for (const trait of [
+        persona.demographics,
+        ...persona.core_frustrations,
+        ...persona.cognitive_biases,
+        ...persona.decision_triggers,
+        persona.ai_language_fingerprint,
+      ]) {
+        if (!trait.assumption) {
+          expect(trait.evidence_urls.length).toBeGreaterThan(0);
+          for (const url of trait.evidence_urls) {
+            expect(registry.has(url)).toBe(true);
+          }
+        } else {
+          expect(trait.evidence_urls).toHaveLength(0);
+        }
+      }
+    }
   });
 
-  it("keeps the persona → scenario → intent chain with resolved edges", () => {
-    const graph = deriveOk();
-    expect(graph.personas).toHaveLength(1);
-    expect(graph.scenarios).toHaveLength(1);
-    expect(graph.intents).toHaveLength(1);
-    expect(graph.scenarios[0]?.persona_id).toBe(graph.personas[0]?.persona_id);
-    expect(graph.intents[0]?.scenario_id).toBe(graph.scenarios[0]?.scenario_id);
+  it("pins kb_id/kb_version and inventory_run_id/version and stamps llm_generated provenance with the model id", async () => {
+    const store = new MemoryMapStore();
+    const outcome = expectOk(await makePipeline(store).generate(SHOP));
+
+    const entry = await store.current(SHOP);
+    expect(entry).not.toBeNull();
+    expect(entry?.provenance).toBe("llm_generated");
+    expect(entry?.kbId).toBe("kb_map_test");
+    expect(entry?.kbVersion).toBe(3);
+    expect(entry?.inventoryRunId).toBe("inv_map_test");
+    expect(entry?.inventoryVersion).toBe(2);
+    // Provenance tells the truth: the modeling model id on every persona.
+    for (const persona of outcome.map.personas) {
+      expect(persona.provenance.source).toBe(MODEL);
+      expect(persona.data_mode).toBe("llm_estimated");
+    }
+    expect(outcome.model).toBe(MODEL);
+    expect(outcome.warnings).toHaveLength(0);
   });
 
-  it("validates the three-column relation edges — a dangling intent fails the gate", () => {
-    const graph = deriveOk();
-    const broken: MarketingMapGraph = {
-      ...graph,
-      intents: graph.intents.map((intent) => ({ ...intent, scenario_id: "scenario_ghost" })),
+  it("is idempotent: the same fixture regenerates an identical graph with no new row", async () => {
+    const store = new MemoryMapStore();
+    const pipeline = makePipeline(store);
+    const first = expectOk(await pipeline.generate(SHOP));
+    const second = expectOk(await pipeline.generate(SHOP));
+
+    expect(second.regenerated).toBe(false);
+    expect(second.map).toEqual(first.map);
+    expect(store.rows.size).toBe(1);
+    expect((await store.current(SHOP))?.version).toBe(1);
+  });
+
+  it("bumps the version when the KB materially changes", async () => {
+    const store = new MemoryMapStore();
+    const pipeline = makePipeline(store);
+    await pipeline.generate(SHOP);
+    const changed: BrandKnowledgeContent = {
+      ...KB,
+      version: 4,
+      markdown: `${KB.markdown}\n\n## New Evidence\n- The brand now publishes cycle-life test data (evidence: ${FAQ_URL}).`,
     };
-    expect(() => MarketingMapGraphSchema.parse(broken)).toThrow(/unknown scenario_id/);
-  });
-
-  it("is deterministic over an unchanged KB", () => {
-    expect(mapContentKey(deriveOk())).toBe(mapContentKey(deriveOk()));
+    const second = expectOk(
+      await makePipeline(store, { readBrandKnowledge: async () => changed }).generate(SHOP),
+    );
+    expect(second.regenerated).toBe(true);
+    expect(second.map.graph_version).toBe(2);
+    expect((await store.current(SHOP))?.kbVersion).toBe(4);
   });
 });
 
-describe("stored v1 graphs — read migration", () => {
-  it("migrateV1Graph strips optimization_units and re-stamps 2.0.0", () => {
-    const migrated = migrateV1Graph(storedV1Graph()) as Record<string, unknown>;
-    expect(migrated.schema_version).toBe("2.0.0");
-    expect("optimization_units" in migrated).toBe(false);
+describe("MarketingMapPipeline.generate — typed failures and warn-only gaps", () => {
+  it("fails typed kb_missing when the shop has no knowledge base", async () => {
+    const outcome = await makePipeline(new MemoryMapStore(), {
+      readBrandKnowledge: async () => null,
+    }).generate(SHOP);
+    expect(outcome).toMatchObject({ ok: false, reason: "kb_missing" });
   });
 
-  it("parses a stored v1 graph into a valid v2 graph — no crash, no unknown-key rejection", () => {
-    const parsed = MarketingMapGraphSchema.parse(storedV1Graph());
-    expect(parsed.schema_version).toBe("2.0.0");
-    expect("optimization_units" in parsed).toBe(false);
-    expect(parsed.personas).toHaveLength(1);
-  });
-
-  it("leaves non-v1 input untouched", () => {
-    const raw = { schema_version: "3.0.0" };
-    expect(migrateV1Graph(raw)).toBe(raw);
-    expect(migrateV1Graph(null)).toBeNull();
-  });
-
-  it("regenerating over a stored v1 map returns it as v2 with no fourth column", async () => {
+  it("proceeds warn-only without an inventory run and records inventory_run_id null", async () => {
     const store = new MemoryMapStore();
-    await store.save({
-      id: "mm_legacy",
-      shopId: SHOP,
-      version: 1,
-      provenance: "generated_from_kb",
-      kbId: KB.kb_id,
-      kbVersion: KB.version,
-      graph: MarketingMapGraphSchema.parse(storedV1Graph()),
-      createdAt: FIXED_NOW,
-    });
-    const outcome = await makePipeline(store).generate(SHOP);
+    const outcome = expectOk(
+      await makePipeline(store, { readProductInventory: async () => null }).generate(SHOP),
+    );
+    expect(outcome.warnings).toEqual([
+      expect.objectContaining({ reason: "inventory_missing" }),
+    ]);
+    const entry = await store.current(SHOP);
+    expect(entry?.inventoryRunId).toBeNull();
+    expect(entry?.inventoryVersion).toBeNull();
+    // The map is still stored and versioned.
+    expect(entry?.version).toBe(1);
+  });
+
+  it("maps a non-retryable transport failure to llm_unavailable", async () => {
+    const adapter: LlmAdapter = {
+      complete: async () => {
+        throw new LlmError("unreachable", "provider down", false);
+      },
+    };
+    const outcome = await makePipeline(new MemoryMapStore(), { adapter }).generate(SHOP);
+    expect(outcome).toMatchObject({ ok: false, reason: "llm_unavailable" });
+  });
+
+  it("exhausts the retry budget on garbage model output and fails as llm_invalid_output", async () => {
+    const adapter = scriptedAdapter(["not json at all", "still not json", "nope"]);
+    const outcome = await makePipeline(new MemoryMapStore(), { adapter }).generate(SHOP);
+    expect(outcome).toMatchObject({ ok: false, reason: "llm_invalid_output" });
+  });
+
+  it("fails typed evidence_insufficient — returning the survivors, never padding — when zero personas survive", async () => {
+    const adapter = scriptedAdapter([recordedEntityResponse(), recordedPersonasEnvelope([])]);
+    const store = new MemoryMapStore();
+    const outcome = await makePipeline(store, { adapter }).generate(SHOP);
+    expect(outcome).toMatchObject({ ok: false, reason: "evidence_insufficient" });
+    if (outcome.ok) return;
+    expect(outcome.map).toBeUndefined();
+  });
+
+  it("stores the survivors and warns when fewer than 3 personas survive validation", async () => {
+    const adapter = scriptedAdapter([recordedEntityResponse(), recordedPersonasEnvelope(recordedPersonas().slice(0, 2))]);
+    const store = new MemoryMapStore();
+    const outcome = await makePipeline(store, { adapter }).generate(SHOP);
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
-    // The migrated content is materially identical to a fresh derivation —
-    // idempotent regenerate, no new row, and the served graph is v2.
-    expect(outcome.regenerated).toBe(false);
-    expect(outcome.map.schema_version).toBe("2.0.0");
-    expect("optimization_units" in outcome.map).toBe(false);
+    expect(outcome.map.personas).toHaveLength(2);
+    expect(outcome.warnings).toEqual([
+      expect.objectContaining({ reason: "evidence_insufficient" }),
+    ]);
+    // What survived is stored — never padded, never dropped.
+    expect((await store.current(SHOP))?.map.kind).toBe("core");
   });
 });
 
-describe("GET /v1/plugin/marketing-map", () => {
-  async function makeApp(store: MemoryMapStore): Promise<FastifyInstance> {
+describe("parseStoredMap — the read-time migrator", () => {
+  it("reads a generated core-schema graph back as current", async () => {
+    const store = new MemoryMapStore();
+    const outcome = expectOk(await makePipeline(store).generate(SHOP));
+    const parsed = parseStoredMap(outcome.map);
+    expect(parsed.kind).toBe("core");
+    if (parsed.kind !== "core") return;
+    expect(parsed.graph).toEqual(outcome.map);
+  });
+
+  it("marks a stored pre-T2 plugin map legacy with its raw payload preserved", () => {
+    const legacyPayload = {
+      schema_version: "2.0.0",
+      personas: [{ persona_id: "persona_old", name: "Old persona" }],
+      scenarios: [],
+      intents: [],
+    };
+    const parsed = parseStoredMap(legacyPayload);
+    expect(parsed.kind).toBe("legacy");
+    if (parsed.kind !== "legacy") return;
+    expect(parsed.storedSchemaVersion).toBe("2.0.0");
+    expect(parsed.raw).toEqual(legacyPayload);
+    // No field of the core graph is invented for it.
+    expect(parsed.raw).not.toHaveProperty("graph_id");
+  });
+
+  it("marks unknown shapes legacy too — regeneration is the only repair", () => {
+    expect(parseStoredMap({ hello: "world" }).kind).toBe("legacy");
+    expect(parseStoredMap(null).kind).toBe("legacy");
+  });
+});
+
+describe("marketing-map routes", () => {
+  async function makeApp(store: MemoryMapStore, pipeline?: MarketingMapPipeline): Promise<FastifyInstance> {
     const app = Fastify();
     registerMarketingMapRoutes(app, {
       shops: {
-        getShop: async (shopId: string) => ({
-          shopId,
-          shopDomain: "map-test.myshopify.com",
-          isDemo: false,
-          installedAt: FIXED_NOW,
-        }),
+        getShop: async (shopId: string) =>
+          shopId === SHOP
+            ? {
+                shopId,
+                shopDomain: "map-test.myshopify.com",
+                isDemo: false,
+                installedAt: FIXED_NOW,
+              }
+            : null,
       },
-      pipeline: makePipeline(store),
+      pipeline: pipeline ?? makePipeline(store),
     });
     return app;
   }
 
-  it("serves a generated map without an optimization_units field", async () => {
-    const store = new MemoryMapStore();
-    const generated = await makePipeline(store).generate(SHOP);
-    expect(generated.ok).toBe(true);
+  it("POST generate returns the modeled map with llm_generated provenance", async () => {
+    const app = await makeApp(new MemoryMapStore());
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/marketing-map/generate",
+      payload: { shop_id: SHOP },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.provenance).toBe("llm_generated");
+    expect(body.model).toBe(MODEL);
+    expect(body.regenerated).toBe(true);
+    expect(body.warnings).toHaveLength(0);
+    expect(body.map.personas).toHaveLength(3);
+  });
 
+  it("GET serves the current core graph and pins the source versions", async () => {
+    const store = new MemoryMapStore();
+    await makePipeline(store).generate(SHOP);
     const app = await makeApp(store);
     const res = await app.inject({ method: "GET", url: `/v1/plugin/marketing-map?shop_id=${SHOP}` });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body.provenance).toBe("generated_from_kb");
-    expect(body.map.schema_version).toBe("2.0.0");
-    expect(body.map).not.toHaveProperty("optimization_units");
+    expect(body.legacy).toBe(false);
+    expect(body.legacy_schema_version).toBeNull();
+    expect(body.kb_id).toBe("kb_map_test");
+    expect(body.kb_version).toBe(3);
+    expect(body.inventory_run_id).toBe("inv_map_test");
+    expect(body.inventory_version).toBe(2);
+    expect(() => MarketingGraphSchema.parse(body.map)).not.toThrow();
   });
 
-  it("serves a stored v1 map migrated to v2 — no optimization_units field", async () => {
+  it("POST generate fails 409 kb_missing on a shop without a knowledge base", async () => {
+    const app = await makeApp(new MemoryMapStore(), makePipeline(new MemoryMapStore(), {
+      readBrandKnowledge: async () => null,
+    }));
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/marketing-map/generate",
+      payload: { shop_id: SHOP },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.reason).toBe("kb_missing");
+  });
+
+  it("POST generate fails 502 llm_unavailable when the provider is unreachable", async () => {
+    const adapter: LlmAdapter = {
+      complete: async () => {
+        throw new LlmError("unreachable", "provider down", false);
+      },
+    };
+    const app = await makeApp(new MemoryMapStore(), makePipeline(new MemoryMapStore(), { adapter }));
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/marketing-map/generate",
+      payload: { shop_id: SHOP },
+    });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error.reason).toBe("llm_unavailable");
+  });
+
+  it("POST generate returns 422 with the surviving map when fewer than 3 personas survive", async () => {
+    const adapter = scriptedAdapter([recordedEntityResponse(), recordedPersonasEnvelope(recordedPersonas().slice(0, 2))]);
     const store = new MemoryMapStore();
+    const app = await makeApp(store, makePipeline(store, { adapter }));
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/marketing-map/generate",
+      payload: { shop_id: SHOP },
+    });
+    expect(res.statusCode).toBe(422);
+    const body = res.json();
+    expect(body.error.reason).toBe("evidence_insufficient");
+    expect(body.map.personas).toHaveLength(2);
+  });
+
+  it("POST generate on an unknown shop is a typed 404, never a silent write", async () => {
+    const app = await makeApp(new MemoryMapStore());
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/marketing-map/generate",
+      payload: { shop_id: "shop_ghost" },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.reason).toBe("not_found");
+  });
+
+  it("GET without any map is a typed 404 empty state", async () => {
+    const app = await makeApp(new MemoryMapStore());
+    const res = await app.inject({ method: "GET", url: `/v1/plugin/marketing-map?shop_id=${SHOP}` });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.reason).toBe("not_found");
+  });
+
+  it("GET over a stored legacy map marks it legacy with the raw payload — no invented fields", async () => {
+    const store = new MemoryMapStore();
+    const legacyPayload = {
+      schema_version: "1.0.0",
+      personas: [{ persona_id: "persona_old", name: "Old persona" }],
+      scenarios: [],
+      intents: [],
+    };
     await store.save({
       id: "mm_legacy",
       shopId: SHOP,
@@ -216,13 +437,17 @@ describe("GET /v1/plugin/marketing-map", () => {
       provenance: "generated_from_kb",
       kbId: KB.kb_id,
       kbVersion: KB.version,
-      graph: MarketingMapGraphSchema.parse(storedV1Graph()),
+      inventoryRunId: null,
+      inventoryVersion: null,
+      map: parseStoredMap(legacyPayload),
       createdAt: FIXED_NOW,
     });
-
     const app = await makeApp(store);
     const res = await app.inject({ method: "GET", url: `/v1/plugin/marketing-map?shop_id=${SHOP}` });
     expect(res.statusCode).toBe(200);
-    expect(res.json().map).not.toHaveProperty("optimization_units");
+    const body = res.json();
+    expect(body.legacy).toBe(true);
+    expect(body.legacy_schema_version).toBe("1.0.0");
+    expect(body.map).toEqual(legacyPayload);
   });
 });

@@ -18,7 +18,6 @@ import {
 } from "../site-visibility/pipeline.js";
 import {
   BRAND,
-  COMPETITORS,
   FakeTreg,
   MemoryPromptSetStore,
   MemoryRunStore,
@@ -26,6 +25,7 @@ import {
   TestQueue,
   testClock,
   testGraph,
+  testPromptSet,
 } from "../site-visibility/fixtures.js";
 import type { PluginReadStore } from "../store.js";
 
@@ -48,7 +48,8 @@ function makeDeps(promptSetStore: MemoryPromptSetStore, runStore: MemoryRunStore
     shops,
     runStore,
     promptSetStore,
-    readMarketingMap: async (shopId) => (shopId === SHOP ? { graph: testGraph() } : null),
+    readMarketingMap: async (shopId) =>
+      shopId === SHOP ? { id: "mm_demo", version: 1, map: { kind: "core" as const, graph: testGraph() } } : null,
     nowIso: () => testClock.isoNow(),
   };
 }
@@ -84,13 +85,17 @@ async function makeLoopApp(): Promise<{
   queue: TestQueue;
 }> {
   const promptSetStore = new MemoryPromptSetStore();
+  // T2 state: prompt-set generation fails typed until T5, so the recorded
+  // static set is seeded — the loop exercises the audit report over it.
+  await promptSetStore.save(testPromptSet());
   const runStore = new MemoryRunStore();
   const queue = new TestQueue();
   const app = Fastify();
   registerSiteAuditRoutes(app, makeDeps(promptSetStore, runStore));
   const promptsPipeline = new VisibilityPromptsPipeline({
     promptSetStore,
-    readMarketingMap: async (shopId) => (shopId === SHOP ? { id: "mm_demo", version: 1, graph: testGraph() } : null),
+    readMarketingMap: async (shopId) =>
+      shopId === SHOP ? { id: "mm_demo", version: 1, map: { kind: "core" as const, graph: testGraph() } } : null,
     clock: testClock,
   });
   const runPipeline = new VisibilityRunPipeline({
@@ -160,11 +165,10 @@ describe("site-audit routes", () => {
   });
 
   it("runs the full loop: generate → run → drain → §00–§11 report with measured numbers", async () => {
-    const { app, promptsPipeline, runPipeline, queue } = await makeLoopApp();
+    const { app, runPipeline, queue } = await makeLoopApp();
 
-    const generate = await promptsPipeline.generate({ shopId: SHOP, brand: BRAND, competitors: COMPETITORS, language: "en" });
-    expect(generate.ok).toBe(true);
-
+    // Prompt generation fails typed until T5 (no scenario-bound intents);
+    // the loop runs over the recorded set seeded in makeLoopApp.
     const start = await runPipeline.start({ shopId: SHOP, attempts: 2 });
     expect(start.ok).toBe(true);
     await queue.drain();
@@ -243,7 +247,9 @@ describe("site-audit routes", () => {
     expect(sections.priorities.factors.demand.provenance).toBe("no_data");
     for (const topic of sections.priorities.topics) {
       expect(topic.topic_visibility_pct).toBeCloseTo(20, 6);
-      expect(topic.grade).toBe("S");
+      // The fixture graph carries no intent topics, so topics grade as
+      // unmapped: A from the measured gap, never an invented S.
+      expect(topic.grade).toBe("A");
     }
 
     // §11 actions: P0 gap-closer, P1 void attack (40% ≥ 25%), P2 citations.

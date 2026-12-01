@@ -5,9 +5,9 @@
  * the fake-client rule: no test ever touches the network or TREG_TOKEN.
  */
 
-import type { MarketingMapGraph } from "../marketing-map/graph.js";
+import type { MarketingGraph } from "@intentvisible/core-schema";
 
-import { generatePrompts } from "./generate.js";
+import { promptIdFor } from "./generate.js";
 import type {
   VisibilityPrompt,
   VisibilityPromptSet,
@@ -22,59 +22,109 @@ export const BRAND = "VoltWay";
 export const BRAND_DOMAIN = "voltway.com";
 export const COMPETITORS = ["EcoFlow", "Bluetti"];
 
-/** A valid two-intent graph in map generator shape (persona → scenario → intent). */
-export function testGraph(): MarketingMapGraph {
+/** The fixture graph's production timestamp — before any test-fixed now. */
+export const FIXED_NOW_EARLIER = "2026-11-29T00:00:00.000Z";
+
+/**
+ * A valid two-persona Marketing Graph in core-schema shape (correction
+ * spec §4 T2): six-field personas, three scenarios per persona (one per
+ * MECE type), traits that cite the fixture registry or carry the explicit
+ * assumption flag, and an empty intent-topic set — no measurement exists
+ * to fill it with.
+ */
+export function testGraph(): MarketingGraph {
+  const provenance = { source: "fixture-model", retrieved_at: FIXED_NOW_EARLIER };
+  const trait = (text: string, evidenceUrls: string[]): MarketingGraph["personas"][number]["demographics"] => ({
+    text,
+    assumption: evidenceUrls.length === 0,
+    evidence_urls: evidenceUrls,
+  });
+  const persona = (
+    personaId: string,
+    archetype: string,
+    demographics: string,
+    frustration: string,
+    bias: string,
+    trigger: string,
+  ): MarketingGraph["personas"][number] => ({
+    schema_version: "2.0.0",
+    persona_id: personaId,
+    brand_id: "brand_voltway",
+    archetype,
+    demographics: trait(demographics, ["https://voltway.com/about"]),
+    core_frustrations: [trait(frustration, [])],
+    cognitive_biases: [trait(bias, ["https://voltway.com/reviews"])],
+    decision_triggers: [trait(trigger, [])],
+    ai_language_fingerprint: trait(`asks about ${archetype.toLowerCase()} needs in plain language`, []),
+    data_mode: "llm_estimated",
+    provenance,
+    generated_at: FIXED_NOW_EARLIER,
+  });
+  const scenario = (
+    scenarioId: string,
+    personaId: string,
+    scenarioType: MarketingGraph["scenarios"][number]["scenario_type"],
+    description: string,
+  ): MarketingGraph["scenarios"][number] => ({
+    schema_version: "2.0.0",
+    scenario_id: scenarioId,
+    persona_id: personaId,
+    brand_id: "brand_voltway",
+    scenario_type: scenarioType,
+    description: trait(description, ["https://voltway.com/products"]),
+    data_mode: "llm_estimated",
+    provenance,
+    generated_at: FIXED_NOW_EARLIER,
+  });
   return {
     schema_version: "2.0.0",
-    shop_id: SHOP,
-    kb_id: "kb_demo",
-    kb_version: 1,
-    map_version: 1,
-    provenance: "generated_from_kb",
-    data_mode: "llm_simulated",
-    generated_at: "2026-11-29T00:00:00.000Z",
-    personas: [
+    graph_id: "graph_voltway",
+    graph_version: 1,
+    brand_id: "brand_voltway",
+    business_model: "dtc",
+    value_proposition: trait("verified capacity math for portable power", ["https://voltway.com/about"]),
+    moats: [trait("published third-party test data", ["https://voltway.com/tests"])],
+    competitors: [
       {
-        persona_id: "persona_vanlife",
-        name: "Vanlife traveler",
-        core_role: "Runs a small office from a converted van",
-        anxiety: "the power station dies mid-trip and leaves them offline",
-        data_mode: "llm_simulated",
-        provenance: "generated_from_kb",
+        brand_id: "brand_ecoflow",
+        name: "EcoFlow",
+        relation: "direct",
+        claims: [],
+        evidence_urls: ["https://ecoflow.com/compare"],
+        data_mode: "llm_estimated",
+        provenance,
       },
+    ],
+    personas: [
+      persona(
+        "persona_vanlife",
+        "Vanlife traveler",
+        "Runs a small office from a converted van",
+        "the power station dies mid-trip and leaves them offline",
+        "trusts owner reviews over spec sheets",
+        "books a week of camping and plans power around it",
+      ),
+      persona(
+        "persona_prep",
+        "Emergency-prep homeowner",
+        "Keeps essentials powered during outages",
+        "outage timing is unpredictable and batteries sit unused",
+        "overweights worst-case outage scenarios",
+        "a storm forecast starts the shopping cycle",
+      ),
     ],
     scenarios: [
-      {
-        scenario_id: "scenario_offgrid_week",
-        persona_id: "persona_vanlife",
-        name: "Week-long off-grid work trip",
-        key_constraint: "under $1000 and under 20 kg",
-        decision_window: "buying within two weeks",
-        trigger_situation: "planning a week of national-park camping with a laptop and a fridge",
-        data_mode: "llm_simulated",
-        provenance: "generated_from_kb",
-      },
+      scenario("scenario_vanlife_daily", "persona_vanlife", "daily_pain", "Working a full day from the van on one charge"),
+      scenario("scenario_vanlife_storm", "persona_vanlife", "acute_trigger", "Multi-day cloud cover with no solar recharge"),
+      scenario("scenario_vanlife_shelf", "persona_vanlife", "final_shelf_comparison", "Choosing between two stations at checkout"),
+      scenario("scenario_prep_daily", "persona_prep", "daily_pain", "Keeping a fridge and radio alive through a normal week"),
+      scenario("scenario_prep_storm", "persona_prep", "acute_trigger", "An outage warning 48 hours before landfall"),
+      scenario("scenario_prep_shelf", "persona_prep", "final_shelf_comparison", "Picking a standby unit during the outage itself"),
     ],
-    intents: [
-      {
-        intent_id: "intent_discover",
-        scenario_id: "scenario_offgrid_week",
-        name: "Discover portable power stations",
-        core_need: "a portable power station for van life",
-        intent_type: "category_discovery",
-        data_mode: "llm_simulated",
-        provenance: "generated_from_kb",
-      },
-      {
-        intent_id: "intent_compare",
-        scenario_id: "scenario_offgrid_week",
-        name: "Compare range and charging speed",
-        core_need: "the longest-lasting fast-charging portable power station",
-        intent_type: "head_to_head_comparison",
-        data_mode: "llm_simulated",
-        provenance: "generated_from_kb",
-      },
-    ],
+    intent_topics: [],
+    data_mode: "llm_estimated",
+    provenance,
+    generated_at: FIXED_NOW_EARLIER,
   };
 }
 
@@ -218,18 +268,78 @@ export class FakeTreg implements TregAiSearch {
   }
 }
 
-/** The deterministic prompt set for the test graph — two intents, 10 prompts. */
+/**
+ * A recorded prompt fixture — the set the pre-T2 template generator
+ * produced for the demo shop. The T2 generator cannot derive prompt sets
+ * from the PSI map (its intent topics are not scenario-bound), so tests
+ * that exercise monitoring and audit flows over a stored prompt set use
+ * this recording, exactly as stored. Generation behavior itself is
+ * covered by generate.test.ts's typed-empty assertions.
+ */
 export function testPrompts(overrides?: { brand?: string; competitors?: string[] }): VisibilityPrompt[] {
-  const outcome = generatePrompts({
-    graph: testGraph(),
-    brand: overrides?.brand ?? BRAND,
-    competitors: overrides?.competitors ?? COMPETITORS,
-    language: "en",
+  const brand = overrides?.brand ?? BRAND;
+  const competitors = overrides?.competitors ?? COMPETITORS;
+  const prompts = [
+    {
+      buyer_stage: "category_discovery" as const,
+      prompt: "I'm trying to figure out portable power stations for van life. What are the best options out there, and what should I look for beyond the price tag?",
+    },
+    {
+      buyer_stage: "use_case_scenario" as const,
+      prompt: "Planning a week of national-park camping with a laptop and a fridge. I need a portable power station for van life — which option would actually work for me, and why?",
+    },
+    {
+      buyer_stage: "use_case_scenario" as const,
+      prompt: "My situation: a week of national-park camping with a laptop and a fridge. Budget and constraints: not fixed yet. What should I pick to handle a portable power station for van life without overpaying?",
+    },
+    {
+      buyer_stage: "head_to_head_comparison" as const,
+      prompt: `${brand} vs its main competitors for a portable power station for van life — compare them head to head and tell me which one you'd choose and why.`,
+    },
+    {
+      buyer_stage: "trust_support_purchase_validation" as const,
+      prompt: `Is ${brand} actually reliable for a portable power station for van life? Before I buy, are there any real complaints about support, warranty, or post-purchase experience I should know about?`,
+    },
+    {
+      buyer_stage: "category_discovery" as const,
+      prompt: "I'm trying to figure out the longest-lasting fast-charging portable power station. What are the best options out there, and what should I look for beyond the price tag?",
+    },
+    {
+      buyer_stage: "use_case_scenario" as const,
+      prompt: "Planning a week of national-park camping with a laptop and a fridge. I need the longest-lasting fast-charging portable power station — which option would actually work for me, and why?",
+    },
+    {
+      buyer_stage: "use_case_scenario" as const,
+      prompt: "My situation: a week of national-park camping with a laptop and a fridge. Budget and constraints: not fixed yet. What should I pick to handle the longest-lasting fast-charging portable power station without overpaying?",
+    },
+    {
+      buyer_stage: "head_to_head_comparison" as const,
+      prompt: `${brand} vs its main competitors for the longest-lasting fast-charging portable power station — compare them head to head and tell me which one you'd choose and why.`,
+    },
+    {
+      buyer_stage: "trust_support_purchase_validation" as const,
+      prompt: `Is ${brand} actually reliable for the longest-lasting fast-charging portable power station? Before I buy, are there any real complaints about support, warranty, or post-purchase experience I should know about?`,
+    },
+  ];
+  return prompts.map((variant, index) => {
+    // The first five prompts belong to the discovery intent, the rest to
+    // the comparison intent — the recorded set's grouping.
+    const intentId = index < 5 ? "intent_discover" : "intent_compare";
+    return {
+      prompt_id: promptIdFor(variant.prompt),
+      prompt: variant.prompt,
+      buyer_stage: variant.buyer_stage,
+      intent_category: intentId === "intent_discover" ? "category_discovery" : "head_to_head_comparison",
+      pain_point: "the power station dies mid-trip and leaves them offline",
+      persona: "Vanlife traveler",
+      scenario_context: "planning a week of national-park camping with a laptop and a fridge",
+      language: "en",
+      brand,
+      competitors,
+      recommended_proof: "verified customer reviews, published spec tables, and third-party test data",
+      intent_id: intentId,
+    };
   });
-  if (!outcome.ok) {
-    throw new Error(outcome.detail);
-  }
-  return outcome.prompts;
 }
 
 export function testPromptSet(): VisibilityPromptSet {

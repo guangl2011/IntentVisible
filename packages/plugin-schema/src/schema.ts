@@ -274,7 +274,14 @@ export const marketingMap = sqliteTable(
     /** The Brand Knowledge base row this map was derived from. */
     kbId: text("kb_id").notNull(),
     kbVersion: integer("kb_version").notNull(),
-    /** Validated MarketingMapGraph JSON — the full board payload. */
+    /**
+     * The product-inventory run pinned into this map — null when no
+     * inventory run existed at generation time (a typed warn-only state:
+     * modeling proceeds without it, never faked).
+     */
+    inventoryRunId: text("inventory_run_id"),
+    inventoryVersion: integer("inventory_version"),
+    /** Core-schema MarketingGraph JSON — legacy v1/v2 maps are marked at read time. */
     graph: text("graph").notNull(),
     createdAt: text("created_at").notNull(),
   },

@@ -96,7 +96,14 @@ export {
   type KeywordEnrichmentRun,
   type KeywordEnrichmentSource,
 } from "./plugin/keyword-enrichment/types.js";
-export { MarketingMapPipeline, mapContentKey, type MarketingMapPipelineDeps } from "./plugin/marketing-map/pipeline.js";
+export {
+  MarketingMapPipeline,
+  type MarketingMapGenerateOutcome,
+  type MarketingMapPipelineDeps,
+  type MarketingMapWarning,
+  type MarketingMapWarningReason,
+} from "./plugin/marketing-map/pipeline.js";
+export type { BrandKnowledgeReader, ProductInventoryReader } from "./plugin/marketing-map/pipeline.js";
 export { DrizzleMarketingMapStore, type MarketingMapEntry, type MarketingMapStore } from "./plugin/marketing-map/store.js";
 export { registerMarketingMapRoutes, type MarketingMapDeps } from "./plugin/marketing-map/routes.js";
 export {
@@ -143,10 +150,10 @@ export {
   PRODUCT_INVENTORY_PROVENANCE,
 } from "./plugin/product-inventory/types.js";
 export {
-  MarketingMapGraphSchema,
-  MARKETING_MAP_SCHEMA_VERSION,
-  migrateV1Graph,
-  type MarketingMapGraph,
+  LEGACY_MAP_SCHEMA_VERSIONS,
+  parseStoredMap,
+  type MarketingGraphValue,
+  type StoredMarketingMap,
 } from "./plugin/marketing-map/graph.js";
 export {
   SiteIntentPipeline,

@@ -116,7 +116,7 @@ function input(overrides?: Partial<SiteAuditInput>): SiteAuditInput {
     shopId: "shop_demo",
     run: RUN,
     promptSet: PROMPT_SET,
-    graph: testGraph(),
+    graph: { id: "mm_test", version: 1, map: { kind: "core", graph: testGraph() } },
     generatedAt: NOW,
     ...overrides,
   };
@@ -177,7 +177,7 @@ describe("buildSiteAuditReport — § mappings over a measured run", () => {
     const { personas } = report.sections;
     expect(personas.status).toBe("ok");
     expect(personas.provenance).toBe("generated_from_kb");
-    expect(personas.personas).toHaveLength(1);
+    expect(personas.personas).toHaveLength(2);
     const persona = personas.personas[0];
     expect(persona?.name).toBe("Vanlife traveler");
     expect(persona?.anxiety).toContain("power station dies mid-trip");
@@ -194,7 +194,9 @@ describe("buildSiteAuditReport — § mappings over a measured run", () => {
     expect(topics.topics).toHaveLength(2);
     expect(topics.topics[0]).toMatchObject({
       intent_id: "intent_discover",
-      topic: "Discover portable power stations",
+      // The fixture graph carries no intent topics (they need measured
+      // inputs T2 does not produce), so the label falls back to the id.
+      topic: "intent_discover",
     });
     expect(topics.topics[0]?.representative_prompts).toHaveLength(2);
   });
@@ -260,13 +262,16 @@ describe("buildSiteAuditReport — § mappings over a measured run", () => {
     expect(priorities.factors.visibility_gap.provenance).toBe("measured");
     expect(priorities.weighted_visibility_total).toBeNull();
     // Each intent mixes both engines: chatgpt names the brand (2 samples),
-    // perplexity names EcoFlow (2) → 50% visible, gap 50% → S (mapped).
+    // perplexity names EcoFlow (2) → 50% visible, gap 50%. The fixture
+    // graph carries no intent topics (they need measured inputs T2 does
+    // not produce), so both topics are unmapped → grade A, and the
+    // business-fit evidence is explicitly absent rather than invented.
     const grades = Object.fromEntries(priorities.topics.map((topic) => [topic.intent_id, topic.grade]));
-    expect(grades).toEqual({ intent_discover: "S", intent_compare: "S" });
+    expect(grades).toEqual({ intent_discover: "A", intent_compare: "A" });
     const compare = priorities.topics.find((topic) => topic.intent_id === "intent_compare");
     expect(compare?.topic_visibility_pct).toBeCloseTo(50, 6);
     expect(compare?.visibility_gap_pct).toBeCloseTo(50, 6);
-    expect(compare?.evidence.business_fit).toContain("generated_from_kb");
+    expect(compare?.evidence.business_fit).toBeNull();
     expect(compare?.evidence.visibility_gap).toContain("50.0%");
     expect(compare?.evidence.demand).toBeNull();
     expect(compare?.sample_prompt_ids).toEqual(["vp_b1", "vp_b2"]);

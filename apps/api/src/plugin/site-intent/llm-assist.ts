@@ -39,17 +39,15 @@ export function buildMatchLlmRequest(input: SiteIntentMatchInput, candidates: {
   title: string | null;
   evidence: Array<{ kind: string; detail: string }>;
 }[]): LlmRequest {
-  const intents = input.graph.intents.slice(0, MAX_LLM_INTENTS).map((intent) => {
-    const scenario = input.graph.scenarios.find((s) => s.scenario_id === intent.scenario_id);
-    const persona = input.graph.personas.find((p) => p.persona_id === scenario?.persona_id);
-    return {
-      intent_id: intent.intent_id,
-      intent_name: intent.name,
-      core_need: intent.core_need,
-      scenario: scenario === undefined ? null : { name: scenario.name, key_constraint: scenario.key_constraint ?? null },
-      persona: persona === undefined ? null : { name: persona.name, core_role: persona.core_role },
-    };
-  });
+  const intents = input.graph.intent_topics.slice(0, MAX_LLM_INTENTS).map((topic) => ({
+    intent_id: topic.intent_id,
+    intent_name: topic.intent_name,
+    core_need: topic.intent_name,
+    // The PSI map's topics carry no persona/scenario binding — the assist
+    // sees nulls, never an invented chain.
+    scenario: null,
+    persona: null,
+  }));
 
   const pages = candidates.map((page) => ({
     url: page.url,

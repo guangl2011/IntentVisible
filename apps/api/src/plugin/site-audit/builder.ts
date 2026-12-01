@@ -23,7 +23,7 @@
  * produced it.
  */
 
-import type { MarketingMapGraph } from "../marketing-map/graph.js";
+import type { StoredMarketingMapEntry } from "../marketing-map/graph.js";
 import {
   competitorVisibilityPct,
   domainCitationShare,
@@ -68,7 +68,7 @@ export interface SiteAuditInput {
   shopId: string;
   run: VisibilityRun | null;
   promptSet: VisibilityPromptSet | null;
-  graph: MarketingMapGraph | null;
+  graph: StoredMarketingMapEntry | null;
   generatedAt: string;
 }
 
@@ -221,18 +221,22 @@ function buildMarketContext(): SiteAuditMarketContextSection {
 /** §04 目标用户画像 — persona cards from the Marketing Map. */
 function buildPersonas(input: SiteAuditInput, prompts: readonly VisibilityPrompt[]): SiteAuditPersonasSection {
   const graph = input.graph;
-  if (graph === null) {
+  if (graph?.map.kind !== "core") {
+    // No map, or a legacy stored map with unparseable nodes — the section
+    // is no_data; regenerating the map is the repair, never a guess.
     return { status: "no_data", provenance: "no_data", personas: [] };
   }
-  const personas: SiteAuditPersona[] = graph.personas.map((persona) => ({
+  const personas: SiteAuditPersona[] = graph.map.graph.personas.map((persona) => ({
     persona_id: persona.persona_id,
-    name: persona.name,
-    core_role: persona.core_role,
-    anxiety: persona.anxiety ?? null,
-    price_sensitivity: persona.price_sensitivity ?? null,
+    name: persona.archetype,
+    core_role: persona.demographics.text,
+    // Frustrations are the anxiety evidence supports; the six-field persona
+    // has no price-sensitivity or age field — absent, not invented.
+    anxiety: persona.core_frustrations[0]?.text ?? null,
+    price_sensitivity: null,
     age_profile: null,
     example_prompts: prompts
-      .filter((prompt) => prompt.persona === persona.name || prompt.persona === persona.persona_id)
+      .filter((prompt) => prompt.persona === persona.archetype || prompt.persona === persona.persona_id)
       .slice(0, 2)
       .map((prompt) => prompt.prompt),
     opportunity_note: null,
@@ -243,7 +247,7 @@ function buildPersonas(input: SiteAuditInput, prompts: readonly VisibilityPrompt
 /** Group prompts per intent — the §05 topic rows in prompt-set order. */
 export function groupTopics(
   prompts: readonly VisibilityPrompt[],
-  graph: MarketingMapGraph | null,
+  graph: StoredMarketingMapEntry | null,
 ): SiteAuditTopic[] {
   const byIntent = new Map<string, string[]>();
   for (const prompt of prompts) {
@@ -255,9 +259,21 @@ export function groupTopics(
   }
   return [...byIntent.entries()].map(([intentId, representative]) => ({
     intent_id: intentId,
-    topic: graph?.intents.find((intent) => intent.intent_id === intentId)?.name ?? intentId,
+    topic: topicLabel(graph, intentId),
     representative_prompts: representative,
   }));
+}
+
+/**
+ * The topic label for one prompt group. Legacy stored maps carry no
+ * intent topics at all, and a missing label falls back to the raw id —
+ * the label is never invented from prompt text.
+ */
+function topicLabel(graph: StoredMarketingMapEntry | null, intentId: string): string {
+  if (graph?.map.kind !== "core") {
+    return intentId;
+  }
+  return graph.map.graph.intent_topics.find((topic) => topic.intent_id === intentId)?.intent_name ?? intentId;
 }
 
 function buildTopics(input: SiteAuditInput): SiteAuditTopicsSection {
@@ -406,7 +422,9 @@ function buildPriorities(input: SiteAuditInput): SiteAuditPrioritiesSection {
       topics: [],
     };
   }
-  const mapIntentIds = new Set(graph?.intents.map((intent) => intent.intent_id) ?? []);
+  const mapIntentIds = new Set(
+    graph?.map.kind === "core" ? graph.map.graph.intent_topics.map((topic) => topic.intent_id) : [],
+  );
   const topics: SiteAuditPriorityTopic[] = groupTopics(prompts, graph).map((topic) => {
     const topicPrompts = new Set(
       prompts.filter((prompt) => prompt.intent_id === topic.intent_id).map((prompt) => prompt.prompt_id),

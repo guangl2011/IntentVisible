@@ -64,27 +64,32 @@ function urlPathText(url: string): string {
   return url.replace(/^https?:\/\/[^/]+/, "").replace(/[/-]+/g, " ");
 }
 
-/** The intent-side text: the intent's own words plus its scenario/persona context. */
+/** The intent-side text: the topic's own words plus its classification context. */
 export interface IntentContext {
   intent: { intent_id: string; name: string; core_need: string };
-  scenario: { name: string; key_constraint?: string; trigger_situation?: string };
-  persona: { name: string; core_role: string };
+  /**
+   * The PSI map's intent topics carry no persona/scenario binding — both
+   * are null on current maps, and the rationale says so instead of
+   * inventing a fit story.
+   */
+  scenario: { name: string; key_constraint?: string; trigger_situation?: string } | null;
+  persona: { name: string; core_role: string } | null;
 }
 
 /**
  * The intent's need tokens — the words the page must reflect. The
- * intent's own name/core_need carry the need; scenario and persona
- * context disambiguate but cannot alone ground a product match.
+ * topic's own name carries the need; its buyer-stage/category words
+ * disambiguate but cannot alone ground a product match.
  */
 function intentTokens(context: IntentContext): { need: Set<string>; context: Set<string> } {
   return {
     need: new Set([...tokenSet(context.intent.name), ...tokenSet(context.intent.core_need)]),
     context: new Set([
-      ...tokenSet(context.scenario.name),
-      ...(context.scenario.key_constraint !== undefined ? tokenSet(context.scenario.key_constraint) : []),
-      ...(context.scenario.trigger_situation !== undefined ? tokenSet(context.scenario.trigger_situation) : []),
-      ...tokenSet(context.persona.name),
-      ...tokenSet(context.persona.core_role),
+      ...(context.scenario === null ? [] : tokenSet(context.scenario.name)),
+      ...(context.scenario?.key_constraint === undefined ? [] : tokenSet(context.scenario.key_constraint)),
+      ...(context.scenario?.trigger_situation === undefined ? [] : tokenSet(context.scenario.trigger_situation)),
+      ...(context.persona === null ? [] : tokenSet(context.persona.name)),
+      ...(context.persona === null ? [] : tokenSet(context.persona.core_role)),
     ]),
   };
 }
@@ -181,12 +186,16 @@ function buildRationale(
     product_alignment:
       `${matched} of the intent's product terms (${truncate(matchedTerms, 120)}) appear in ${where.join(" and ")}` +
       ` — the page is a classified product landing page in the inventory run for ${inventoryUrl}.`,
-    persona_fit: context.persona.name.length > 0
-      ? `The intent belongs to the persona "${context.persona.name}" (${truncate(context.persona.core_role, 120)}); the matched page serves that persona's product terms.`
-      : "No persona binding was available for this intent — the page matches the intent's product terms alone.",
-    scenario_fit: `The intent's scenario "${context.scenario.name}" shares the matched product terms; the scenario's recorded constraint${
-      context.scenario.key_constraint === undefined ? "" : ` ("${truncate(context.scenario.key_constraint, 120)}")`
-    } is what a visitor would need this page to answer.`,
+    persona_fit:
+      context.persona !== null && context.persona.name.length > 0
+        ? `The intent belongs to the persona "${context.persona.name}" (${truncate(context.persona.core_role, 120)}); the matched page serves that persona's product terms.`
+        : "No persona binding was available for this intent — the page matches the intent's product terms alone.",
+    scenario_fit:
+      context.scenario !== null && context.scenario.name.length > 0
+        ? `The intent's scenario "${context.scenario.name}" shares the matched product terms; the scenario's recorded constraint${
+            context.scenario.key_constraint === undefined ? "" : ` ("${truncate(context.scenario.key_constraint, 120)}")`
+          } is what a visitor would need this page to answer.`
+        : "No scenario binding was available for this intent — the page matches the intent's product terms alone.",
   };
 }
 
@@ -203,33 +212,21 @@ export function matchIntentsToPages(input: SiteIntentMatchInput): IntentMatchRec
     .filter((page) => page.classification === "product_landing_page" || page.classification === "likely_product")
     .map(pageObservation);
 
-  const scenariosById = new Map(graph.scenarios.map((scenario) => [scenario.scenario_id, scenario]));
-  const personasById = new Map(graph.personas.map((persona) => [persona.persona_id, persona]));
-
-  return graph.intents.map((intent) => {
-    const scenario = scenariosById.get(intent.scenario_id);
-    const persona = scenario === undefined ? undefined : personasById.get(scenario.persona_id);
+  return graph.intent_topics.map((topic) => {
+    // The PSI map's topics carry no persona/scenario binding — the
+    // context is the topic's own text, and the record says so with null
+    // ids instead of fabricated ones.
     const context: IntentContext = {
-      intent: { intent_id: intent.intent_id, name: intent.name, core_need: intent.core_need },
-      scenario:
-        scenario === undefined
-          ? { name: "" }
-          : {
-              name: scenario.name,
-              ...(scenario.key_constraint !== undefined ? { key_constraint: scenario.key_constraint } : {}),
-              ...(scenario.trigger_situation !== undefined ? { trigger_situation: scenario.trigger_situation } : {}),
-            },
-      persona:
-        persona === undefined
-          ? { name: "", core_role: "" }
-          : { name: persona.name, core_role: persona.core_role },
+      intent: { intent_id: topic.intent_id, name: topic.intent_name, core_need: topic.intent_name },
+      scenario: null,
+      persona: null,
     };
 
     const { need, context: contextTokens } = intentTokens(context);
     if (need.size === 0) {
       // An intent whose text yields no product terms cannot be honestly
       // grounded — unmatched, not a zero-score spread.
-      return { intent_id: intent.intent_id, scenario_id: intent.scenario_id, persona_id: persona?.persona_id ?? "", status: "unmatched", matches: [] };
+      return { intent_id: topic.intent_id, scenario_id: null, persona_id: null, status: "unmatched", matches: [] };
     }
 
     const ranked = candidates
@@ -240,9 +237,9 @@ export function matchIntentsToPages(input: SiteIntentMatchInput): IntentMatchRec
 
     if (ranked.length === 0) {
       return {
-        intent_id: intent.intent_id,
-        scenario_id: intent.scenario_id,
-        persona_id: persona?.persona_id ?? "",
+        intent_id: topic.intent_id,
+        scenario_id: null,
+        persona_id: null,
         status: "unmatched",
         matches: [],
       };
@@ -263,9 +260,9 @@ export function matchIntentsToPages(input: SiteIntentMatchInput): IntentMatchRec
     });
 
     return {
-      intent_id: intent.intent_id,
-      scenario_id: intent.scenario_id,
-      persona_id: persona?.persona_id ?? "",
+      intent_id: topic.intent_id,
+      scenario_id: null,
+      persona_id: null,
       status: "matched",
       matches,
     };

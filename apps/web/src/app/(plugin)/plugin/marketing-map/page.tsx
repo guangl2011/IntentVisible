@@ -8,7 +8,7 @@ import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { BackLink } from "../components/back-link";
 import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
-import type { MarketingMapGraphPayload, SiteIntentRunPayload } from "../../../../lib/plugin/types";
+import type { MarketingMapResponse, SiteIntentRunPayload } from "../../../../lib/plugin/types";
 import { MarketingMapView } from "../components/marketing-map-view";
 import { usePluginPage } from "../use-plugin-page";
 
@@ -27,8 +27,8 @@ import { usePluginPage } from "../use-plugin-page";
  */
 
 interface MapData {
-  /** null = the API answered not_found — no map has been generated yet. */
-  map: MarketingMapGraphPayload | null;
+  /** null = the API answered not_found — no map has been generated yet. The envelope carries the legacy flag. */
+  map: MarketingMapResponse | null;
   /** null = the API answered not_found — no match run yet. */
   siteIntent: SiteIntentRunPayload | null;
 }
@@ -47,7 +47,7 @@ function loadMapData(shopId: string): Promise<LoadResult<MapData>> {
           throw error;
         }),
       ]);
-      return { map: read.payload.map, siteIntent: matchRead === null ? null : matchRead.payload.run };
+      return { map: read.payload, siteIntent: matchRead === null ? null : matchRead.payload.run };
     } catch (error) {
       // The map read's typed 404 means "no map yet" — the empty state,
       // not an error panel. Anything else surfaces.

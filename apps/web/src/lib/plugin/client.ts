@@ -21,6 +21,7 @@ import type {
   BrandKnowledgeUploadResponse,
   BuyerIntentPayload,
   CommissionLedgerPayload,
+  MarketingMapGenerateResponse,
   MarketingMapResponse,
   MatchPayload,
   OverviewPayload,
@@ -46,8 +47,8 @@ export interface PluginApiClient {
   commission(shopId: string): Promise<PluginRead<CommissionLedgerPayload>>;
   /** The shop's current Marketing Map — 404 (NotFoundError) when none exists yet. */
   marketingMap(shopId: string): Promise<PluginRead<MarketingMapResponse>>;
-  /** Regenerates the Marketing Map from the shop's Brand Knowledge base. */
-  generateMarketingMap(shopId: string): Promise<PluginRead<MarketingMapResponse>>;
+  /** Regenerates the Marketing Map from the shop's Brand Knowledge base — the generate envelope carries the model id. */
+  generateMarketingMap(shopId: string): Promise<PluginRead<MarketingMapGenerateResponse>>;
   /** The shop's latest product landing-page inventory run (GET), if any. */
   productInventory(shopId: string): Promise<PluginRead<ProductInventoryPayload>>;
   /** Runs a new product landing-page inventory crawl (POST). */
@@ -167,7 +168,7 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
       }),
     generateMarketingMap: (shopId) => {
       const post = (path: string, body: unknown) =>
-        pluginFetch<MarketingMapResponse>(baseUrl, path, {
+        pluginFetch<MarketingMapGenerateResponse>(baseUrl, path, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),

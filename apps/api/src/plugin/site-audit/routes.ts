@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { FastifyInstance, FastifyReply } from "fastify";
 
 import type { PluginReadStore } from "../store.js";
-import type { MarketingMapGraph } from "../marketing-map/graph.js";
+import type { StoredMarketingMapEntry } from "../marketing-map/graph.js";
 import type { VisibilityPromptSetStore, VisibilityRunStore } from "../site-visibility/store.js";
 import { buildSiteAuditReport, type SiteAuditInput } from "./builder.js";
 import type { SiteAuditErrorBody, SiteAuditErrorReason } from "./types.js";
@@ -21,7 +21,7 @@ import type { SiteAuditErrorBody, SiteAuditErrorReason } from "./types.js";
  * The marketing map graph read — structural on the graph only, so both the
  * DrizzleMarketingMapStore (MarketingMapEntry) and test doubles satisfy it.
  */
-export type ReadMarketingMap = (shopId: string) => Promise<{ graph: MarketingMapGraph } | null>;
+export type ReadMarketingMap = (shopId: string) => Promise<StoredMarketingMapEntry | null>;
 
 export interface SiteAuditDeps {
   shops: Pick<PluginReadStore, "getShop">;
@@ -71,7 +71,7 @@ export function registerSiteAuditRoutes(app: FastifyInstance, deps: SiteAuditDep
       shopId: shop.shopId,
       run,
       promptSet,
-      graph: mapEntry?.graph ?? null,
+      graph: mapEntry ?? null,
       generatedAt: deps.nowIso(),
     };
     return await reply.send(buildSiteAuditReport(input));

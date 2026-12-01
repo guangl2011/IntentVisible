@@ -11,7 +11,8 @@ import { describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 
-import { MarketingMapGraphSchema, type MarketingMapGraph } from "../marketing-map/graph.js";
+import { MarketingGraphSchema, type MarketingGraph } from "@intentvisible/core-schema";
+
 import type { MarketingMapEntry } from "../marketing-map/store.js";
 import type {
   InventoryPage,
@@ -28,64 +29,82 @@ const SHOP = "shop_intent_test";
 const FIXED_NOW = "2026-11-29T12:00:00.000Z";
 const fixedClock = { nowMs: () => Date.parse(FIXED_NOW), isoNow: () => FIXED_NOW, sleep: async () => {} };
 
-function intentNode(id: string, scenarioId: string, name: string, coreNeed: string): MarketingMapGraph["intents"][number] {
-  return {
-    intent_id: id,
-    scenario_id: scenarioId,
-    name,
-    core_need: coreNeed,
-    data_mode: "llm_simulated",
-    provenance: "generated_from_kb",
-  };
-}
-
-function personaNode(id: string, name: string): MarketingMapGraph["personas"][number] {
-  return {
+/**
+ * A two-topic core-schema graph: one power-station topic that aligns with
+ * the catalog, one out-of-catalog topic that cannot match. Persona and
+ * scenario nodes carry the six-field PSI shape; the topics themselves
+ * carry no persona/scenario binding — the matcher preserves that absence.
+ */
+function mapGraph(): MarketingGraph {
+  const provenance = { source: "fixture-model", retrieved_at: FIXED_NOW };
+  const persona = (id: string, archetype: string, role: string, frustration: string): MarketingGraph["personas"][number] => ({
+    schema_version: "2.0.0",
     persona_id: id,
-    name,
-    core_role: "gear buyer evaluating portable power for trips",
-    data_mode: "llm_simulated",
-    provenance: "generated_from_kb",
-  };
-}
-
-function scenarioNode(id: string, personaId: string, name: string): MarketingMapGraph["scenarios"][number] {
-  return {
+    brand_id: "brand_intent_test",
+    archetype,
+    demographics: { text: role, assumption: false, evidence_urls: ["https://solix-demo.example.com/"] },
+    core_frustrations: [{ text: frustration, assumption: false, evidence_urls: ["https://solix-demo.example.com/"] }],
+    cognitive_biases: [{ text: "trusts published spec tables over marketing copy", assumption: true, evidence_urls: [] }],
+    decision_triggers: [{ text: "a failed trip battery starts the search", assumption: true, evidence_urls: [] }],
+    ai_language_fingerprint: { text: "asks in plain urgent English about runtime", assumption: true, evidence_urls: [] },
+    data_mode: "llm_estimated",
+    provenance,
+    generated_at: FIXED_NOW,
+  });
+  const scenario = (id: string, personaId: string, kind: MarketingGraph["scenarios"][number]["scenario_type"], description: string): MarketingGraph["scenarios"][number] => ({
+    schema_version: "2.0.0",
     scenario_id: id,
     persona_id: personaId,
-    name,
-    data_mode: "llm_simulated",
-    provenance: "generated_from_kb",
-  };
-}
-
-/** A two-intent map: one power-station intent, one out-of-catalog intent. */
-function mapGraph(): MarketingMapGraph {
-  return MarketingMapGraphSchema.parse({
-    schema_version: "2.0.0",
-    shop_id: SHOP,
-    kb_id: "kb_intent_test",
-    kb_version: 3,
-    map_version: 1,
-    provenance: "generated_from_kb",
-    data_mode: "llm_simulated",
+    brand_id: "brand_intent_test",
+    scenario_type: kind,
+    description: { text: description, assumption: false, evidence_urls: ["https://solix-demo.example.com/"] },
+    data_mode: "llm_estimated",
+    provenance,
     generated_at: FIXED_NOW,
-    personas: [personaNode("persona_overlander", "RV Boondocker")],
-    scenarios: [scenarioNode("scenario_offgrid", "persona_overlander", "Multi-day off-grid camping")],
-    intents: [
-      intentNode(
-        "intent_solar",
-        "scenario_offgrid",
-        "Solar-rechargeable power station for a 12V fridge",
-        "A solar portable power station for 12V fridge camping",
-      ),
-      intentNode(
-        "intent_wifi",
-        "scenario_offgrid",
-        "Whole-home mesh wifi coverage",
-        "A mesh wifi router system that covers large homes without dead zones",
-      ),
+  });
+  const topic = (id: string, name: string): MarketingGraph["intent_topics"][number] => ({
+    intent_id: id,
+    intent_name: name,
+    buyer_stage: "Solution Research",
+    intent_category: "Solution Research",
+    volume: {
+      keyword: name,
+      tier: "medium",
+      monthly_volume: null,
+      data_mode: "llm_estimated",
+      provenance,
+    },
+    fit: { score: 0.8, data_mode: "llm_estimated", provenance },
+    gap: { void_rate_pct: 40, data_mode: "llm_simulated", provenance },
+    priority: "A",
+    evidence_urls: ["https://solix-demo.example.com/"],
+  });
+  return MarketingGraphSchema.parse({
+    schema_version: "2.0.0",
+    graph_id: "graph_intent_test",
+    graph_version: 1,
+    brand_id: "brand_intent_test",
+    business_model: "dtc",
+    value_proposition: {
+      text: "Portable power stations sized for multi-day trips",
+      assumption: false,
+      evidence_urls: ["https://solix-demo.example.com/"],
+    },
+    moats: [],
+    competitors: [],
+    personas: [persona("persona_overlander", "RV Boondocker", "boondocks in an RV for weeks at a time", "advertised runtime never survives a real 12V fridge overnight")],
+    scenarios: [
+      scenario("scenario_offgrid", "persona_overlander", "daily_pain", "Multi-day off-grid camping"),
+      scenario("scenario_offgrid_trigger", "persona_overlander", "acute_trigger", "A dead house battery on arrival"),
+      scenario("scenario_offgrid_shelf", "persona_overlander", "final_shelf_comparison", "Comparing two stations by runtime"),
     ],
+    intent_topics: [
+      topic("int_solar", "Solar-rechargeable power station for a 12V fridge"),
+      topic("int_wifi", "Whole-home mesh wifi coverage"),
+    ],
+    data_mode: "llm_estimated",
+    provenance,
+    generated_at: FIXED_NOW,
   });
 }
 
@@ -94,10 +113,12 @@ function mapFixture(version = 1): MarketingMapEntry {
     id: `mm_${version}`,
     shopId: SHOP,
     version,
-    provenance: "generated_from_kb",
+    provenance: "llm_generated",
     kbId: "kb_intent_test",
     kbVersion: 3,
-    graph: mapGraph(),
+    inventoryRunId: `inv_${version}`,
+    inventoryVersion: version,
+    map: { kind: "core", graph: mapGraph() },
     createdAt: FIXED_NOW,
   };
 }
@@ -156,8 +177,8 @@ describe("matchIntentsToPages — deterministic matcher", () => {
     });
 
     expect(records).toHaveLength(2);
-    const solar = records.find((r) => r.intent_id === "intent_solar");
-    const wifi = records.find((r) => r.intent_id === "intent_wifi");
+    const solar = records.find((r) => r.intent_id === "int_solar");
+    const wifi = records.find((r) => r.intent_id === "int_wifi");
 
     expect(solar?.status).toBe("matched");
     expect(solar?.matches).toHaveLength(1);
@@ -200,7 +221,7 @@ describe("matchIntentsToPages — deterministic matcher", () => {
       },
       mode: "deterministic",
     });
-    const solar = records.find((r) => r.intent_id === "intent_solar");
+    const solar = records.find((r) => r.intent_id === "int_solar");
     expect(solar?.matches.length).toBeGreaterThanOrEqual(2);
     // The S2000's title repeats more of the intent's terms — it ranks first.
     expect(solar?.matches[0]?.url).toContain("s2000");
@@ -221,7 +242,7 @@ describe("matchIntentsToPages — deterministic matcher", () => {
       },
       mode: "deterministic",
     });
-    const solar = records.find((r) => r.intent_id === "intent_solar");
+    const solar = records.find((r) => r.intent_id === "int_solar");
     expect(solar?.status).toBe("unmatched");
   });
 });
@@ -367,7 +388,7 @@ describe("POST /v1/plugin/site-intent/match + GET /v1/plugin/site-intent", () =>
     expect(body.regenerated).toBe(true);
     expect(body.run.provenance).toBe("generated");
     expect(body.run.matching_mode).toBe("deterministic");
-    expect(body.run.intents.find((i) => i.intent_id === "intent_solar")?.matches[0]?.url).toContain("s2000");
+    expect(body.run.intents.find((i) => i.intent_id === "int_solar")?.matches[0]?.url).toContain("s2000");
     // The persisted content key never echoes on the wire.
     expect(JSON.stringify(body)).not.toContain("contentKey");
 

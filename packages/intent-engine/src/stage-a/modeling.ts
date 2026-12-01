@@ -492,7 +492,30 @@ export function parsePersonasModeling(
   text: string,
   registry: ReadonlySet<string>,
 ): PersonasModelingParse {
-  const raw = parseEnvelope(text, RawModelingSchema);
+  return personasFromEnvelope(parseEnvelope(text, RawModelingSchema), registry);
+}
+
+/**
+ * The KB-adapted envelope: intent topics may be absent — the KB pipeline
+ * emits no topics without a measured (or spot-checked) gap input, and an
+ * empty topic set is a truthful output, not a malformed one.
+ */
+const KbModelingSchema = z.strictObject({
+  personas: z.array(RawPersonaSchema).max(10),
+  intent_topics: z.array(RawIntentTopicSchema).max(30),
+});
+
+export function parseKbPersonasModeling(
+  text: string,
+  registry: ReadonlySet<string>,
+): PersonasModelingParse {
+  return personasFromEnvelope(parseEnvelope(text, KbModelingSchema), registry);
+}
+
+function personasFromEnvelope(
+  raw: { personas: z.infer<typeof RawPersonaSchema>[]; intent_topics: z.infer<typeof RawIntentTopicSchema>[] },
+  registry: ReadonlySet<string>,
+): PersonasModelingParse {
   const dropped: StageADropEvent[] = [];
 
   const personas: ModeledPersona[] = [];
