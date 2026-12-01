@@ -7,6 +7,7 @@ import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin } from "../../../../lib/plugin/load";
 import { SiteAuditView } from "../components/site-audit-view";
 import { BackLink } from "../components/back-link";
+import { DemoBanner } from "../components/demo-banner";
 import { PluginError, PluginLoading } from "../components/status";
 import { usePluginPage } from "../use-plugin-page";
 
@@ -26,7 +27,7 @@ export default function SiteAuditPage() {
     (shopId: string) =>
       loadPlugin(async () => {
         const read = await getPluginClient().siteAudit(shopId);
-        return read.payload;
+        return { report: read.payload, dataMode: read.dataMode };
       }),
     [],
   );
@@ -37,10 +38,11 @@ export default function SiteAuditPage() {
       <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.siteAudit.title}</h1>
       <p className="muted">{t.siteAudit.intro}</p>
+      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
       {result === null ? (
         <PluginLoading what={t.siteAudit.title} />
       ) : result.ok ? (
-        <SiteAuditView report={result.data} />
+        <SiteAuditView report={result.data.report} />
       ) : (
         <PluginError message={result.error.message} />
       )}

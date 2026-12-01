@@ -35,6 +35,15 @@ export interface PluginDeps {
   dataMode: RunDataMode;
   /** Fixed as-of date for deterministic windows (the seed's SEED_AS_OF). */
   asOf: string;
+  /**
+   * Omit the seed-backed GET /v1/plugin/shops/:shop_id/intents pair — the
+   * Intent Library surface's live read registers the same URL, and one
+   * app composes one or the other, never both (Fastify refuses a
+   * duplicate route). Set it when the app also composes the library
+   * surface; the remaining seed reads (overview, attribution, audit,
+   * match, commission) keep serving their — unit-backed — views.
+   */
+  omitIntentsRoutes?: boolean;
 }
 
 type PluginErrorReason = "invalid_request" | "not_found" | "data_mode_mismatch";
@@ -133,38 +142,42 @@ export function registerPluginRoutes(app: FastifyInstance, deps: PluginDeps): vo
     return await reply.send(buildOverview({ shopId, units, sessions, orders, commissions, asOf: deps.asOf }));
   });
 
-  app.get("/v1/plugin/shops/:shop_id/intents", async (request, reply) => {
-    const g = guard(request, reply);
-    if (!g.ok) {
-      return g.body;
-    }
-    const shopId = param(request, "shop_id");
-    const shop = await deps.store.getShop(shopId);
-    if (!shop) {
-      return pluginFail(reply, 404, "not_found", `unknown shop id ${shopId}`);
-    }
-    const units = await deps.store.listIntentUnits(shopId);
-    return await reply.send({ shop_id: shopId, intents: buildBuyerIntents(units) });
-  });
+  // The seed-backed intents pair — omitted when the app composes the
+  // Intent Library surface, whose live read registers the same URL.
+  if (deps.omitIntentsRoutes !== true) {
+    app.get("/v1/plugin/shops/:shop_id/intents", async (request, reply) => {
+      const g = guard(request, reply);
+      if (!g.ok) {
+        return g.body;
+      }
+      const shopId = param(request, "shop_id");
+      const shop = await deps.store.getShop(shopId);
+      if (!shop) {
+        return pluginFail(reply, 404, "not_found", `unknown shop id ${shopId}`);
+      }
+      const units = await deps.store.listIntentUnits(shopId);
+      return await reply.send({ shop_id: shopId, intents: buildBuyerIntents(units) });
+    });
 
-  app.get("/v1/plugin/shops/:shop_id/intents/:intent_id", async (request, reply) => {
-    const g = guard(request, reply);
-    if (!g.ok) {
-      return g.body;
-    }
-    const shopId = param(request, "shop_id");
-    const intentId = param(request, "intent_id");
-    const shop = await deps.store.getShop(shopId);
-    if (!shop) {
-      return pluginFail(reply, 404, "not_found", `unknown shop id ${shopId}`);
-    }
-    const intents = buildBuyerIntents(await deps.store.listIntentUnits(shopId));
-    const intent = intents.find((unit) => unit.intent_id === intentId);
-    if (!intent) {
-      return pluginFail(reply, 404, "not_found", `unknown intent id ${intentId} for shop ${shopId}`);
-    }
-    return await reply.send(intent);
-  });
+    app.get("/v1/plugin/shops/:shop_id/intents/:intent_id", async (request, reply) => {
+      const g = guard(request, reply);
+      if (!g.ok) {
+        return g.body;
+      }
+      const shopId = param(request, "shop_id");
+      const intentId = param(request, "intent_id");
+      const shop = await deps.store.getShop(shopId);
+      if (!shop) {
+        return pluginFail(reply, 404, "not_found", `unknown shop id ${shopId}`);
+      }
+      const intents = buildBuyerIntents(await deps.store.listIntentUnits(shopId));
+      const intent = intents.find((unit) => unit.intent_id === intentId);
+      if (!intent) {
+        return pluginFail(reply, 404, "not_found", `unknown intent id ${intentId} for shop ${shopId}`);
+      }
+      return await reply.send(intent);
+    });
+  }
 
   app.get("/v1/plugin/shops/:shop_id/attribution", async (request, reply) => {
     const g = guard(request, reply);

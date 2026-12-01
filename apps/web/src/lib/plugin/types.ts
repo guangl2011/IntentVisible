@@ -673,3 +673,159 @@ export interface SiteAuditReport {
     actions: SiteAuditActionsSection;
   };
 }
+
+/**
+ * Intent Library v3 wire shapes (mirror apps/api/src/plugin/intent-library/
+ * routes.ts and packages/core-schema/src/intent-library-record-v3.ts — web
+ * must not import from the api app or the schema package's server side).
+ * One record, one URL: every Library surface renders these records.
+ */
+
+export type ReviewStatus = "draft" | "approved" | "rejected" | "retired";
+export type PriorityTier = "S" | "A" | "B";
+export type FunnelStage =
+  | "category_discovery"
+  | "use_case_scenario"
+  | "head_to_head_comparison"
+  | "trust_support_purchase_validation";
+
+export interface PromptEntryPayload {
+  prompt_id: string;
+  text: string;
+  funnel_stage: FunnelStage;
+  /** True when the prompt names the brand or a product. */
+  branded: boolean;
+  language: string;
+}
+
+export interface DemandBlockPayload {
+  keywords: string[];
+  /** Measured monthly search volume — null when no enrichment run measured it (rendered "Not measured", never 0). */
+  monthly_search_volume: number | null;
+  cpc: number | null;
+  competition: number | null;
+  status: "measured" | "no_data" | "not_requested";
+  source: string | null;
+  enrichment_run_id: string | null;
+  enrichment_version: number | null;
+}
+
+export interface PriorityBlockPayload {
+  tier: PriorityTier | null;
+  volume_tier: "high" | "medium" | "low" | null;
+  fit_score: number | null;
+  void_rate_pct: number | null;
+  status: "scored" | "unscored";
+  /** Machine-readable missing-input name when unscored — rendered as "Unscored — reason". */
+  unscored_reason?: string;
+}
+
+/** The canonical library record (correction spec §3) — the review lifecycle's unit. */
+export interface IntentLibraryRecordPayload {
+  schema_version: string;
+  intent_id: string;
+  intent_version: number;
+  scope: "brand" | "product";
+  brand_id: string;
+  intent_name: string;
+  persona_id: string;
+  scenario_id: string;
+  scenario_type: string;
+  buyer_stage: string;
+  intent_category: string;
+  persona: string;
+  pain_point: string;
+  country: string;
+  language: string;
+  prompts: PromptEntryPayload[];
+  recommended_content: { angle: string; required_proof: string; recommended_cta: string };
+  /** Landing pages the site-intent match wrote back; empty means a coverage gap. */
+  landing_urls: string[];
+  sku_ids: string[];
+  evidence_urls: string[];
+  generation_method: string;
+  generation_model?: string;
+  measurement_status: "not_measured" | "imported" | "simulated" | "measured";
+  measurement_source: string | null;
+  visibility_pct: number | null;
+  confidence: "low" | "medium" | "high";
+  demand: DemandBlockPayload;
+  priority: PriorityBlockPayload;
+  review_status: ReviewStatus;
+  merchant_edited: boolean;
+  generated_at?: string;
+}
+
+/** One version-history entry — the merchant PATCH fields applied, or a regeneration. */
+export interface IntentLibraryAuditEntryPayload {
+  fromVersion: number;
+  changeSource: "merchant_patch" | "regeneration" | "initial_generation" | "import";
+  patch: string;
+  createdAt: string;
+}
+
+/** The GET /v1/plugin/intent-library/:intent_id evidence chain. */
+export interface IntentLibraryChainPayload {
+  map: { map_id: string; map_version: number; provenance: string } | null;
+  map_note?: string;
+  persona: MarketingMapPersonaPayload | null;
+  scenario: MarketingMapScenarioPayload | null;
+  prompts: PromptEntryPayload[];
+  landing_urls: string[];
+  audit: IntentLibraryAuditEntryPayload[];
+}
+
+export interface IntentLibraryDetailResponse {
+  record: IntentLibraryRecordPayload;
+  chain: IntentLibraryChainPayload;
+}
+
+/** The GET /v1/plugin/intent-library list response: records + facet counts for the filter bar. */
+export interface IntentLibraryListResponse {
+  shop_id: string;
+  schema_version: string;
+  count: number;
+  records: IntentLibraryRecordPayload[];
+  facet_counts: {
+    buyer_stage: Record<string, number>;
+    intent_category: Record<string, number>;
+    priority: Record<string, number>;
+    review_status: Record<string, number>;
+    persona: Record<string, number>;
+  };
+  pinned: {
+    map_id: string | null;
+    map_version: number | null;
+    kb_id: string | null;
+    kb_version: number | null;
+    inventory_run_id: string | null;
+    inventory_version: number | null;
+    enrichment_run_id: string | null;
+    enrichment_version: number | null;
+  };
+}
+
+export type IntentLibraryJobStatus = "queued" | "running" | "complete" | "failed";
+
+export interface IntentLibraryJobStepPayload {
+  step: string;
+  status: "complete" | "failed" | "planned" | "warning";
+  detail?: string;
+}
+
+export interface IntentLibraryJobPayload {
+  job_id: string;
+  shop_id: string;
+  status: IntentLibraryJobStatus;
+  steps: IntentLibraryJobStepPayload[];
+  records_written: number;
+  error: { reason: string; detail: string } | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The POST /intent-library/generate and GET .../jobs/:job_id envelopes. */
+export interface IntentLibraryJobEnvelope {
+  job: IntentLibraryJobPayload;
+}
+

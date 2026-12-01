@@ -8,7 +8,13 @@ import {
 } from "../src/app/(plugin)/plugin/components/audit-panels";
 import { EstimatedBadge, HeuristicBadge, SeverityBadge, VisibilityProvenanceBadge, bucketLabel, usd } from "../src/app/(plugin)/plugin/components/badges";
 import { AttributionPanels, DemandGapTable, FunnelTable } from "../src/app/(plugin)/plugin/components/attribution-panels";
-import { IntentGroupTable, groupByPersonaStage } from "../src/app/(plugin)/plugin/components/buyer-intents-panels";
+import {
+  BulkReviewBar,
+  IntentLibraryFiltersBar,
+  IntentLibraryTable,
+  LibraryEmptyState,
+  groupByPersonaStage,
+} from "../src/app/(plugin)/plugin/components/buyer-intents-panels";
 import { CommissionPanels } from "../src/app/(plugin)/plugin/components/commission-panels";
 import {
   MarketingMapBoard,
@@ -47,10 +53,10 @@ import {
 import {
   ATTRIBUTION,
   AUDIT,
-  BUYER_INTENTS,
   COMMISSION,
   MATCH_SETTLED,
   MATCH_WITHHELD,
+  INTENT_LIBRARY_RECORDS,
   MARKETING_MAP,
   MARKETING_MAP_ENTRY,
   OVERVIEW,
@@ -125,8 +131,12 @@ describe("VisibilityProvenanceBadge — the measured/simulated separation", () =
 });
 
 describe("Buyer Intents — persona × stage grouping and prompt provenance", () => {
-  it("groups units by persona then stage, sorted", () => {
-    const groups = groupByPersonaStage(BUYER_INTENTS);
+  const noop = () => undefined;
+  const noopFilters = () => undefined;
+  const noopToggle = () => undefined;
+
+  it("groups library records by persona then stage, sorted", () => {
+    const groups = groupByPersonaStage(INTENT_LIBRARY_RECORDS);
     expect(groups.map((g) => g.persona)).toEqual([
       "Off-grid cabin owner",
       "Overlanding weekend planner",
@@ -135,16 +145,85 @@ describe("Buyer Intents — persona × stage grouping and prompt provenance", ()
     expect(groups[1]?.stages[0]?.stage).toBe("Comparison");
   });
 
-  it("renders prompt cards with status and scope next to each intent", () => {
-    const html = renderToStaticMarkup(<IntentGroupTable units={BUYER_INTENTS} />);
+  it("renders the review table with priority tiers, measured-or-absent columns, and review status", () => {
+    const html = renderToStaticMarkup(
+      <IntentLibraryTable records={INTENT_LIBRARY_RECORDS} selected={new Set()} onToggle={noopToggle} />,
+    );
     expect(html).toContain("S2000 vs rival power stations");
-    expect(html).toContain("what watt solar panel charges a s2000 in one day");
-    expect(html).toContain("badge-PENDING_REVIEW");
+    expect(html).toContain("/plugin/intents/intent_s2000_vs_rivals");
+    expect(html).toContain("badge-priority-S");
+    expect(html).toContain("880");
+    expect(html).toContain("41.2%");
+    // Measured-or-absent: the unmeasured rows say so, never a 0 filler.
+    expect(html).toContain("Not measured");
+    expect(html).toContain("Unscored — visibility gap not measured");
+    expect(html).toContain("Unscored — volume not measured");
+    expect(html).toContain("badge-review-approved");
+    expect(html).toContain("badge-review-draft");
   });
 
-  it("renders the explicit empty state when no intents exist", () => {
-    const html = renderToStaticMarkup(<IntentGroupTable units={[]} />);
-    expect(html).toContain("No buyer intents yet");
+  it("marks landing-page coverage as ✓ or a gap from the record's landing URLs", () => {
+    const html = renderToStaticMarkup(
+      <IntentLibraryTable records={INTENT_LIBRARY_RECORDS} selected={new Set()} onToggle={noopToggle} />,
+    );
+    expect(html).toContain("✓ covered");
+    expect(html).toContain(">gap<");
+  });
+
+  it("renders the filter bar with facet counts behind each option", () => {
+    const facets = {
+      buyer_stage: { Comparison: 1, "Solution Research": 2 },
+      intent_category: { Comparison: 1, Feature: 1, Compatibility: 1 },
+      priority: { S: 1, unscored: 2 },
+      review_status: { draft: 2, pending_review: 1 },
+      persona: { persona_rv: 1, persona_van: 1, persona_cabin: 1 },
+    };
+    const html = renderToStaticMarkup(
+      <IntentLibraryFiltersBar facets={facets} filters={{}} onChange={noopFilters} />,
+    );
+    expect(html).toContain('data-testid="library-filters"');
+    expect(html).toContain("S (1)");
+    expect(html).toContain("unscored (2)");
+  });
+  it("shows the bulk bar only when rows are selected", () => {
+    expect(renderToStaticMarkup(<BulkReviewBar count={0} working={false} error={null} onApprove={noop} onReject={noop} />)).toBe("");
+    const html = renderToStaticMarkup(
+      <BulkReviewBar count={2} working={false} error={null} onApprove={noop} onReject={noop} />,
+    );
+    expect(html).toContain('data-testid="bulk-approve"');
+    expect(html).toContain('data-testid="bulk-reject"');
+    expect(html).toContain("2 selected");
+  });
+
+  it("renders the honest empty state with the generate CTA — never fixture rows", () => {
+    const html = renderToStaticMarkup(
+      <LibraryEmptyState job={null} starting={false} error={null} onStart={noop} />,
+    );
+    expect(html).toContain('data-testid="generate-library-cta"');
+    expect(html).toContain("Generate your intent library");
+    expect(html).not.toContain("library-table");
+  });
+
+  it("renders live job progress steps and the written count while a generation runs", () => {
+    const job = {
+      job_id: "job_1",
+      shop_id: "shop_solix_demo",
+      status: "running" as const,
+      steps: [
+        { step: "load_marketing_map", status: "complete" as const },
+        { step: "generate_records", status: "planned" as const },
+      ],
+      records_written: 7,
+      error: null,
+      created_at: "2026-11-22T00:00:00Z",
+      updated_at: "2026-11-22T00:01:00Z",
+    };
+    const html = renderToStaticMarkup(
+      <LibraryEmptyState job={job} starting={false} error={null} onStart={noop} />,
+    );
+    expect(html).toContain('data-testid="library-job-progress"');
+    expect(html).toContain("generate_records: planned");
+    expect(html).toContain("7 records");
   });
 });
 
@@ -651,37 +730,47 @@ describe("ProductInventoryView — matched intents per page", () => {
   };
 
   it("renders the conservative empty state when no run has been persisted", () => {
-    const loaded = { ok: true as const, data: { inventory: null, siteIntent: null, intentNames: {} } };
+    const loaded = { ok: true as const, data: { inventory: null, siteIntent: null, library: [] } };
     const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain('data-testid="product-inventory-empty"');
   });
 
-  it("shows each page's matched intents in a dedicated column", () => {
+  it("shows each page's matched intents in a dedicated column, linked to the library detail", () => {
     const loaded = {
       ok: true as const,
-      data: { inventory: PRODUCT_INVENTORY, siteIntent: SITE_INTENT_RUN, intentNames: { intent_fridge_runtime: "Fridge runtime" } },
+      data: { inventory: PRODUCT_INVENTORY, siteIntent: SITE_INTENT_RUN, library: INTENT_LIBRARY_RECORDS },
     };
     const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain("Matched intents");
-    expect(html).toContain("Fridge runtime");
     expect(html).toContain('data-testid="page-matched-intent-intent_fridge_runtime"');
+    expect(html).toContain("/plugin/intents/intent_fridge_runtime");
   });
 
-  it("summarizes unmatched intents as an optimization gap, not an error", () => {
+  it("lists run intents the library has no record for, instead of dropping them", () => {
     const loaded = {
       ok: true as const,
-      data: { inventory: PRODUCT_INVENTORY, siteIntent: SITE_INTENT_RUN, intentNames: {} },
+      data: { inventory: PRODUCT_INVENTORY, siteIntent: SITE_INTENT_RUN, library: [] },
     };
     const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
-    expect(html).toContain('data-testid="unmatched-intents"');
-    expect(html).toContain("no matching page");
-    expect(html).toContain("1 search intent(s)");
+    // The join fallback keeps the intent id visible — never a silent drop.
+    expect(html).toContain("intent_fridge_runtime");
+  });
+
+  it("summarizes unmatched intents as coverage gaps, not an error", () => {
+    const loaded = {
+      ok: true as const,
+      data: { inventory: PRODUCT_INVENTORY, siteIntent: SITE_INTENT_RUN, library: INTENT_LIBRARY_RECORDS },
+    };
+    const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).toContain('data-testid="coverage-gaps"');
+    expect(html).toContain("1 intent(s) do not match any page yet");
+    expect(html).toContain("Coverage gap");
   });
 
   it("renders no match column content before a match run exists", () => {
-    const loaded = { ok: true as const, data: { inventory: PRODUCT_INVENTORY, siteIntent: null, intentNames: {} } };
+    const loaded = { ok: true as const, data: { inventory: PRODUCT_INVENTORY, siteIntent: null, library: [] } };
     const html = renderToStaticMarkup(<ProductInventoryView loaded={loaded} {...viewProps} t={t} />);
-    expect(html).not.toContain("unmatched-intents");
+    expect(html).not.toContain("coverage-gaps");
     expect(html).toContain("Matched intents"); // header still present; cells em-dashed
   });
 });

@@ -30,6 +30,7 @@ import {
   PRIORITY_TIERS,
   REVIEW_STATUSES,
   SCHEMA_VERSION_V3,
+  type RunDataMode,
 } from "@intentvisible/core-schema";
 import { z } from "zod";
 
@@ -45,6 +46,13 @@ export interface IntentLibraryDeps {
   /** The shop's pinned map — evidence-chain source and pinned versions. */
   readMap: (shopId: string) => Promise<MarketingMapEntry | null>;
   readEnrichmentRun: (shopId: string) => Promise<{ id: string; version: number } | null>;
+  /**
+   * The mode of the served data, on every response's `data_mode` header
+   * (the transport contract the web client reads): llm_simulated on the
+   * demo/e2e surface, provider_measured on live deployments. The Demo
+   * banner on the Library pages is driven by exactly this value.
+   */
+  dataMode: RunDataMode;
 }
 
 type IntentLibraryErrorReason =
@@ -149,9 +157,15 @@ function facetBy<T extends string>(records: readonly { key: T }[]): Record<T, nu
   return facet(records.map((record) => ({ value: record.key }))) as Record<T, number>;
 }
 
+/** Sets the data-mode header every web read derives its banner from. */
+function mode(reply: FastifyReply, deps: IntentLibraryDeps): void {
+  reply.header("data_mode", deps.dataMode);
+}
+
 /** Registers the Intent Library surface. Live data only — never the seed. */
 export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLibraryDeps): void {
   app.post("/v1/plugin/intent-library/generate", async (request, reply) => {
+    mode(reply, deps);
     const body = GenerateBodySchema.safeParse(request.body);
     if (!body.success) {
       return fail(reply, "invalid_request", firstIssue(body.error));
@@ -168,6 +182,7 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
   });
 
   app.get("/v1/plugin/intent-library/jobs/:job_id", async (request, reply) => {
+    mode(reply, deps);
     const jobId = (request.params as Record<string, string>).job_id ?? "";
     const job = await deps.pipeline.job(jobId);
     if (job === null) {
@@ -177,6 +192,7 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
   });
 
   app.get("/v1/plugin/intent-library", async (request, reply) => {
+    mode(reply, deps);
     const query = ListQuerySchema.safeParse(request.query);
     if (!query.success) {
       return fail(reply, "invalid_request", firstIssue(query.error));
@@ -241,6 +257,7 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
   });
 
   app.get("/v1/plugin/intent-library/:intent_id", async (request, reply) => {
+    mode(reply, deps);
     const query = RecordQuerySchema.safeParse(request.query);
     if (!query.success) {
       return fail(reply, "invalid_request", firstIssue(query.error));
@@ -283,6 +300,7 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
   });
 
   app.patch("/v1/plugin/intent-library/:intent_id", async (request, reply) => {
+    mode(reply, deps);
     const query = RecordQuerySchema.safeParse(request.query);
     if (!query.success) {
       return fail(reply, "invalid_request", firstIssue(query.error));
@@ -313,6 +331,7 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
   // Registering this surface and the seed-backed plugin surface into one
   // app is a duplicate-route error — never compose both.
   app.get("/v1/plugin/shops/:shop_id/intents", async (request, reply) => {
+    mode(reply, deps);
     const shopId = (request.params as Record<string, string>).shop_id ?? "";
     const shop = await deps.shops.getShop(shopId);
     if (!shop) {

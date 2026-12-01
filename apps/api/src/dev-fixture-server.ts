@@ -32,11 +32,16 @@ import {
 import { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-store.js";
 import { TregDataForSeoClient, TregAiSearchClient } from "@intentvisible/plugin-logic";
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
+import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
 import { MarketingMapPipeline } from "./plugin/marketing-map/pipeline.js";
 import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
 import { libraryPromptReader } from "./plugin/intent-library/prompt-source.js";
 import { recordedAdapter } from "./plugin/marketing-map/recorded-fixture.js";
+import {
+  recordedDemandEnrichment,
+  recordedLibraryAdapter,
+} from "./plugin/intent-library/recorded-fixture.js";
 import {
   VisibilityPromptsPipeline,
   VisibilityRunPipeline,
@@ -48,10 +53,16 @@ import {
 import { SiteIntentPipeline } from "./plugin/site-intent/pipeline.js";
 import { DrizzleSiteIntentStore } from "./plugin/site-intent/store.js";
 import { DrizzleProductInventoryStore } from "./plugin/product-inventory/store.js";
-import type {
-  InventoryCrawlResult,
-  ProductInventoryCrawler,
-} from "./plugin/product-inventory/types.js";
+import { FixtureInventoryCrawler } from "./plugin/product-inventory/fixture-crawler.js";
+import {
+  intentPrompts,
+  intentUnits,
+} from "@intentvisible/plugin-schema";
+import {
+  mapLegacyIntentUnitToV3,
+  type LegacyIntentUnitInput,
+} from "@intentvisible/core-schema";
+import { eq } from "drizzle-orm";
 import { DEMO_SHOP_ID, SEED_AS_OF } from "@intentvisible/plugin-schema/seed";
 import {
   TEST_ACCESS_TOKEN,
@@ -150,54 +161,6 @@ const catalogPageFixture: RoutedResponse = {
   }),
 };
 
-/**
- * The fixture product-inventory crawler: a deterministic offline stand-in
- * for the real robots-aware crawler. Returns the same shape the real
- * crawl produces (Shopify product pages with schema.org + add-to-cart
- * evidence, a home page, robots allowed) so the demo/e2e inventory run
- * exercises the genuine classification and persistence path with zero
- * network. Never mounted outside the fixture server.
- */
-class FixtureInventoryCrawler implements ProductInventoryCrawler {
-  async crawl(siteUrl: string): Promise<InventoryCrawlResult> {
-    const origin = new URL(siteUrl).origin;
-    const productPage = (title: string): string =>
-      [
-        `<html><head><title>${title}</title>`,
-        '<script src="https://cdn.shopify.com/s/files/1/0000/shop.js"></script>',
-        `<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"${title}"}</script>`,
-        '</head><body><form action="/cart/add" method="post"><button name="add">Add to cart</button></form></body></html>',
-      ].join("");
-    return {
-      siteUrl,
-      pages: [
-        {
-          url: `${origin}/products/s2000-portable-power-station`,
-          headers: { "x-shopid": "demo" },
-          rawHtml: productPage("S2000 Portable Power Station — Solix Demo"),
-          discoveredBy: "sitemap",
-          sitemapSource: `${origin}/sitemap_products.xml`,
-        },
-        {
-          url: `${origin}/products/merino-camp-blanket`,
-          headers: { "x-shopid": "demo" },
-          rawHtml: productPage("Merino Camp Blanket — Solix Demo"),
-          discoveredBy: "sitemap",
-          sitemapSource: `${origin}/sitemap_products.xml`,
-        },
-        {
-          url: `${origin}/`,
-          headers: { "x-shopid": "demo" },
-          rawHtml: '<html><head><title>Solix Demo</title><script src="https://cdn.shopify.com/theme.js"></script></head><body>Home</body></html>',
-          discoveredBy: "seed",
-          sitemapSource: null,
-        },
-      ],
-      failures: [],
-      robots: { rootAllowed: true, sitemaps: [`${origin}/sitemap.xml`] },
-    };
-  }
-}
 
 async function main(): Promise<void> {
   const deps = await makeDeps({
@@ -292,6 +255,74 @@ async function main(): Promise<void> {
     clock,
   });
 
+  // Intent Library: same pipeline the live server runs, on the recorded
+  // adapters — the seeded demo library is served by real reads, and the
+  // demo/e2e generate/regenerate journey exercises the genuine async
+  // chain with zero network.
+  const intentLibraryStore = new DrizzleIntentLibraryStore(pluginDb);
+  const intentLibraryPipeline = new IntentLibraryPipeline({
+    mapPipeline: marketingMapPipeline,
+    readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
+    readProductInventory: (shopId) => productInventoryStore.latest(shopId),
+    store: intentLibraryStore,
+    adapter: kbProvider?.ok
+      ? new FetchChatAdapter({
+          baseUrl: kbProvider.config.baseUrl,
+          apiKey: kbProvider.config.apiKey,
+          model: kbProvider.config.model,
+        })
+      : recordedLibraryAdapter(),
+    clock,
+    log: (...parts) => console.log(...parts),
+    runDemandEnrichment: recordedDemandEnrichment(),
+  });
+
+  // The demo shop's seeded rows are pre-v3 intent_units (correction spec
+  // §3's legacy reader): the library reads map them read-time to
+  // conservative v3 records — unscored, demand not_requested, review
+  // status per the legacy mapping — until a generation writes real v3
+  // rows for the shop. Read-time only: no stored data is rewritten.
+  const legacyUnitRecords = async (shopId: string) => {
+    const [units, prompts] = await Promise.all([
+      pluginDb.select().from(intentUnits).where(eq(intentUnits.shopId, shopId)),
+      pluginDb.select().from(intentPrompts).where(eq(intentPrompts.shopId, shopId)),
+    ]);
+    return units.map((unit) =>
+      // The seed writes each row through IntentUnitContract.parse, so the
+      // string columns carry exactly the mapper's v1 vocabulary — the
+      // cast narrows the drizzle column types to that contract.
+      mapLegacyIntentUnitToV3(
+        {
+          intent_id: unit.intentId,
+          intent_version: unit.intentVersion,
+          scope: unit.scope,
+          intent_name: unit.intentName,
+          buyer_stage: unit.buyerStage,
+          intent_category: unit.intentCategory,
+          persona: unit.persona,
+          pain_point: unit.painPoint,
+          status: unit.status,
+          confidence: unit.confidence,
+          evidence_urls: unit.evidenceUrls,
+          prompts: prompts
+            .filter((p) => p.intentId === unit.intentId)
+            .map((p) => ({ prompt_text: p.promptText, is_primary: p.isPrimary })),
+        } as LegacyIntentUnitInput,
+        // Demo market context, supplied not invented: the seeded demo
+        // storefront is the Solix-shaped US/EN brand.
+        { brand_id: "brand_solix", country: "US", language: "en" },
+      ),
+    );
+  };
+  const demoLibraryPipeline = Object.create(intentLibraryPipeline) as IntentLibraryPipeline;
+  demoLibraryPipeline.current = async (shopId: string) => {
+    const v3 = await intentLibraryPipeline.current(shopId);
+    return v3.length > 0 ? v3 : legacyUnitRecords(shopId);
+  };
+  demoLibraryPipeline.record = async (shopId: string, intentId: string) =>
+    (await intentLibraryPipeline.record(shopId, intentId)) ??
+    ((await legacyUnitRecords(shopId)).find((r) => r.intent_id === intentId) ?? null);
+
   const app = buildApp({
     pipeline,
     jobStore,
@@ -301,6 +332,10 @@ async function main(): Promise<void> {
       store: new DrizzlePluginReadStore(pluginDb),
       dataMode: "llm_simulated",
       asOf: SEED_AS_OF,
+      // The seed-backed intents pair is omitted: the library surface
+      // owns /v1/plugin/shops/:shop_id/intents here, same as the live
+      // server.
+      omitIntentsRoutes: true,
     },
     brandKnowledge: {
       shops: new DrizzlePluginReadStore(pluginDb),
@@ -335,16 +370,31 @@ async function main(): Promise<void> {
       nowIso: () => clock.isoNow(),
     },
 
+    intentLibrary: {
+      shops: new DrizzlePluginReadStore(pluginDb),
+      pipeline: demoLibraryPipeline,
+      readMap: (shopId) => marketingMapStore.current(shopId),
+      readEnrichmentRun: async () => null,
+      dataMode: "llm_simulated",
+    },
+
     // Site-intent matching: deterministic by default (no provider, no
     // network); each run pins the map row and inventory run it matched.
+    // T7 parity with the live composition: records come from the shop's
+    // Intent Library and matched URLs sync back onto the records.
     siteIntent: {
       shops: new DrizzlePluginReadStore(pluginDb),
       pipeline: new SiteIntentPipeline({
         store: new DrizzleSiteIntentStore(pluginDb),
         readMarketingMap: (shopId) => marketingMapStore.current(shopId),
         readInventory: (shopId) => productInventoryStore.latest(shopId),
+        readLibraryRecords: (shopId) => intentLibraryStore.currentRecords(shopId),
+        afterRun: async (shopId, run) => {
+          await intentLibraryPipeline.syncLandingUrls(shopId, run);
+        },
         clock,
       }),
+      dataMode: "llm_simulated",
     },
 
     // Site-visibility: prompt generation from the Marketing Map and the

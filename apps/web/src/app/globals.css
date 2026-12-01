@@ -2352,3 +2352,175 @@ button.danger:disabled {
   font-size: 0.8rem;
 }
 
+
+/* ── Buyer Intent Report (correction spec §4 T6) ─────────────────────── */
+
+/* The persistent Demo-data banner: unmissable but not alarming — the
+   merchant must see that every number is simulated before reading any. */
+.demo-banner {
+  display: flex;
+  align-items: baseline;
+  gap: var(--iv-space-2);
+  padding: var(--iv-space-3);
+  margin-bottom: var(--iv-space-3);
+  border: 1px solid var(--iv-amber);
+  border-left: 4px solid var(--iv-amber);
+  border-radius: var(--iv-radius);
+  background: rgba(183, 121, 31, 0.08);
+  color: var(--iv-text);
+  font-size: 0.9rem;
+}
+
+/* Facet filter bar: five labeled selects in one wrapping row. */
+.library-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--iv-space-3);
+  margin-bottom: var(--iv-space-3);
+}
+
+.library-filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--iv-space-1);
+  font-size: 0.8rem;
+}
+
+.library-filter select {
+  min-width: 10rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--iv-border);
+  border-radius: 6px;
+  background: var(--iv-surface);
+  color: var(--iv-text);
+}
+
+/* Bulk review bar: sticky action row above the grouped tables. */
+.report-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--iv-space-3);
+  margin-bottom: var(--iv-space-3);
+}
+
+.report-actions button {
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--iv-brand);
+  border-radius: 6px;
+  background: var(--iv-brand-soft);
+  color: var(--iv-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.report-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.bulk-review-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--iv-space-3);
+  padding: var(--iv-space-3);
+  margin-bottom: var(--iv-space-3);
+  border: 1px solid var(--iv-brand);
+  border-radius: var(--iv-radius);
+  background: var(--iv-brand-soft);
+}
+
+.bulk-review-bar button {
+  padding: 0.35rem 0.9rem;
+  border: none;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bulk-review-bar button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Priority tiers reuse the severity palette: S red (act first), A amber, B calm. */
+.badge-priority-S {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.badge-priority-A {
+  background: #fef9c3;
+  color: #854d0e;
+}
+
+.badge-priority-B {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+/* Review lifecycle badges (v3 ReviewStatus). */
+.badge-review-draft {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.badge-review-approved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.badge-review-rejected {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.badge-review-retired {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+/* Detail page blocks: evidence chain, funnel-stage prompts, edit form,
+   version history. */
+.intent-evidence ul,
+.intent-audit ul,
+.funnel-stage-group ul,
+.edit-form {
+  margin: var(--iv-space-2) 0;
+  padding-left: 1.2rem;
+}
+
+.funnel-stage-group h4 {
+  margin: var(--iv-space-2) 0 var(--iv-space-1);
+  color: var(--iv-text-subdued);
+}
+
+.edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--iv-space-3);
+  padding: var(--iv-space-3);
+  border: 1px solid var(--iv-border);
+  border-radius: var(--iv-radius);
+}
+
+.edit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--iv-space-1);
+  font-size: 0.85rem;
+}
+
+.edit-form input,
+.edit-form textarea,
+.edit-form select {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--iv-border);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--iv-text);
+}
+
+.intent-audit li {
+  font-size: 0.85rem;
+}
+

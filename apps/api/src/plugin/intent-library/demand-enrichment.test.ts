@@ -49,6 +49,7 @@ import {
 } from "./demand-enrichment.js";
 import {
   recordedLibraryAdapter,
+  RECORDED_T4_VOLUMES,
 } from "./recorded-fixture.js";
 import { IntentLibraryPipeline, type IntentLibraryPipelineDeps } from "./pipeline.js";
 
@@ -75,27 +76,6 @@ function measuredRow(keyword: string, searchVolume: number, cpc: number, competi
 function noDataRow(keyword: string): EnrichedKeyword {
   return { keyword, status: "no_data", volume: null, serp: [] };
 }
-
-/**
- * The recorded enrichment data for the Solix fixture's demand keywords.
- * Keywords absent here come back no_data, exactly as the relay does.
- */
-const RECORDED_T4_VOLUMES = new Map<string, EnrichedKeyword>([
-  // Intent "how long a power station runs a 12v fridge overnight" (fit 0.9):
-  // two measured keywords, the higher volume wins.
-  ["12v fridge power station runtime", measuredRow("12v fridge power station runtime", 1500, 0.85, 0.42)],
-  ["fridge overnight camping battery", measuredRow("fridge overnight camping battery", 220, 0.5, 0.3)],
-  // "a cooler of spoiled food after a warm night" (fit 0.7): one measured keyword.
-  ["camping battery dies overnight", measuredRow("camping battery dies overnight", 220, 0.5, 0.3)],
-  // "power station capacity two nights" (fit 0.85): only the long-tail
-  // keyword measured → volume_tier low → the B tier's long-tail case.
-  ["power station capacity two nights", noDataRow("power station capacity two nights")],
-  ["wh calculator camping", measuredRow("wh calculator camping", 40, 0.2, 0.1)],
-  // "quiet camping fridge" (fit 0.8): high volume but the visibility run
-  // never measured this intent and no spot-check ran → gap_not_measured.
-  ["quiet camping fridge power", measuredRow("quiet camping fridge power", 5000, 0.9, 0.5)],
-  ["silent power station campground", noDataRow("silent power station campground")],
-]);
 
 /** The persona AI language fingerprint phrases the recorded graph carries. */
 const RECORDED_FINGERPRINT_PHRASES = [

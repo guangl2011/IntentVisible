@@ -57,6 +57,7 @@ import {
 } from "./demand-enrichment.js";
 import type { IntentLibraryStore } from "./store.js";
 import type { EnrichedKeyword } from "../keyword-enrichment/types.js";
+import type { SiteIntentMatchRun } from "../site-intent/types.js";
 
 /**
  * The enrichment call the T4 step makes, behind a seam so tests replay a
@@ -188,6 +189,44 @@ export class IntentLibraryPipeline {
   /** The audit trail for one intent, newest first. */
   async audit(shopId: string, intentId: string) {
     return this.store.listAudit(shopId, intentId);
+  }
+
+  /**
+   * The site-intent match's landing_urls write-back (correction spec §2
+   * diagram: the library's landing_urls come from the site-intent match
+   * run). Called after a regenerated match run is persisted: each record's
+   * landing_urls is set to the URLs the run matched for it — empty for
+   * unmatched intents, the honest "no landing page covers this intent
+   * yet" state, never a placeholder. Unchanged URLs write nothing.
+   * Returns the number of versions written.
+   */
+  async syncLandingUrls(shopId: string, run: SiteIntentMatchRun): Promise<number> {
+    const urlsByIntent = new Map(
+      run.intents.map((match) => [match.intent_id, match.matches.map((page) => page.url)]),
+    );
+    const records = await this.store.currentRecords(shopId);
+    let written = 0;
+    for (const record of records) {
+      const landingUrls = urlsByIntent.get(record.intent_id) ?? [];
+      if (JSON.stringify(record.landing_urls) === JSON.stringify(landingUrls)) {
+        continue;
+      }
+      // The v3 contract is the write gate — a shape violation is a loud
+      // error, never a stored bad row.
+      const validated = IntentLibraryRecordV3Schema.parse({
+        ...record,
+        intent_version: record.intent_version + 1,
+        landing_urls: landingUrls,
+      });
+      await this.store.saveVersion(shopId, validated, {
+        fromVersion: record.intent_version,
+        changeSource: "site_intent_match",
+        patch: JSON.stringify({ site_intent_run_id: run.id, site_intent_version: run.version }),
+        createdAt: this.clock.isoNow(),
+      });
+      written += 1;
+    }
+    return written;
   }
 
   /**
@@ -571,11 +610,14 @@ export class IntentLibraryPipeline {
     // required proof are T5-owned (the buyer-voice pass rewrites them every
     // job), so their presence in a stored record must never read as a
     // regeneration change — otherwise every rerun would clobber the
-    // generated prompts with the expansion draft's stale ones.
+    // generated prompts with the expansion draft's stale ones. Same rule
+    // for landing_urls: the site-intent match owns them, and the expansion
+    // draft always carries an empty list.
     const regenerationKey = (record: IntentLibraryRecordV3): string =>
       libraryRecordContentKey({
         ...record,
         prompts: [],
+        landing_urls: [],
         recommended_content: { ...record.recommended_content, required_proof: "" },
       });
     // A merchant edit (e.g. a rename) changes the material dedup matches
@@ -600,6 +642,9 @@ export class IntentLibraryPipeline {
               pain_point: stored.pain_point,
               prompts: stored.prompts,
               recommended_content: stored.recommended_content,
+              // The site-intent match owns the landing urls — never the
+              // expansion draft's empty list.
+              landing_urls: stored.landing_urls,
               merchant_edited: true,
               review_status: "draft" as const,
             }

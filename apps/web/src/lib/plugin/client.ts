@@ -29,7 +29,23 @@ import type {
   RunDataMode,
   SiteIntentResponse,
   SiteAuditReport,
+  IntentLibraryDetailResponse,
+  IntentLibraryJobEnvelope,
+  IntentLibraryListResponse,
 } from "./types";
+
+/** A PATCH body — every field optional, at least one required (the API validates the same rule). */
+export interface IntentLibraryPatchBody {
+  intent_name?: string;
+  pain_point?: string;
+  prompts?: Array<{ text: string; funnel_stage?: string }>;
+  recommended_content?: {
+    angle?: string;
+    required_proof?: string;
+    recommended_cta?: string;
+  };
+  review_status?: "draft" | "approved" | "rejected" | "retired";
+}
 
 /** A payload plus the data mode the API served it in. */
 export interface PluginRead<T> {
@@ -70,6 +86,29 @@ export interface PluginApiClient {
   ): Promise<PluginRead<BrandKnowledgeUploadResponse>>;
   /** Resets the shop's KB (all versions) so generation can re-run from scratch. */
   resetBrandKnowledge(shopId: string): Promise<PluginRead<BrandKnowledgeResetResponse>>;
+  /** The shop's v3 intent library — records plus facet counts for the filter bar. */
+  intentLibrary(
+    shopId: string,
+    filters?: {
+      stage?: string;
+      category?: string;
+      personaId?: string;
+      priority?: string;
+      reviewStatus?: string;
+    },
+  ): Promise<PluginRead<IntentLibraryListResponse>>;
+  /** One library record with its full evidence chain — 404 when the record does not exist. */
+  intentLibraryRecord(shopId: string, intentId: string): Promise<PluginRead<IntentLibraryDetailResponse>>;
+  /** PATCHes merchant edits; the response is the updated record and its evidence chain. */
+  patchIntentLibraryRecord(
+    shopId: string,
+    intentId: string,
+    patch: IntentLibraryPatchBody,
+  ): Promise<PluginRead<IntentLibraryDetailResponse>>;
+  /** Starts an async library generation — 202 with the job record. */
+  generateIntentLibrary(shopId: string): Promise<PluginRead<IntentLibraryJobEnvelope>>;
+  /** Polls a library generation job. */
+  intentLibraryJob(shopId: string, jobId: string): Promise<PluginRead<IntentLibraryJobEnvelope>>;
 }
 
 interface ErrorEnvelope {
@@ -175,5 +214,48 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
         });
       return post("/v1/plugin/marketing-map/generate", { shop_id: shopId });
     },
+    intentLibrary: (
+      shopId: string,
+      filters?: {
+        stage?: string;
+        category?: string;
+        personaId?: string;
+        priority?: string;
+        reviewStatus?: string;
+      },
+    ) => {
+      const params = new URLSearchParams({ shop_id: shopId });
+      if (filters?.stage !== undefined) params.set("stage", filters.stage);
+      if (filters?.category !== undefined) params.set("category", filters.category);
+      if (filters?.personaId !== undefined) params.set("persona_id", filters.personaId);
+      if (filters?.priority !== undefined) params.set("priority", filters.priority);
+      if (filters?.reviewStatus !== undefined) params.set("review_status", filters.reviewStatus);
+      return get<IntentLibraryListResponse>(`/v1/plugin/intent-library?${params.toString()}`)();
+    },
+    /** One library record with its full evidence chain — 404 when the record does not exist. */
+    intentLibraryRecord: (shopId: string, intentId: string) =>
+      get<IntentLibraryDetailResponse>(
+        `/v1/plugin/intent-library/${encodeURIComponent(intentId)}?shop_id=${shopId}`,
+      )(),
+    /** PATCHes merchant edits (name, pain point, prompts, recommended content, review status). */
+    patchIntentLibraryRecord: (shopId: string, intentId: string, patch: IntentLibraryPatchBody) =>
+      pluginFetch<IntentLibraryDetailResponse>(
+        baseUrl,
+        `/v1/plugin/intent-library/${encodeURIComponent(intentId)}?shop_id=${shopId}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(patch),
+        },
+      ),
+    /** Starts an async library generation — 202 with the job record (409 when one is already running). */
+    generateIntentLibrary: (shopId: string) =>
+      pluginFetch<IntentLibraryJobEnvelope>(baseUrl, "/v1/plugin/intent-library/generate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ shop_id: shopId }),
+      }),
+    intentLibraryJob: (shopId: string, jobId: string) =>
+      get<IntentLibraryJobEnvelope>(`/v1/plugin/intent-library/jobs/${encodeURIComponent(jobId)}`)(),
   };
 }

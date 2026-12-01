@@ -17,8 +17,9 @@ import type { LlmAdapter } from "@intentvisible/intent-engine";
 
 import type { Clock } from "@intentvisible/url-extractor";
 
-import { matchIntentsToPages } from "./matcher.js";
+import { matchIntentsToPages, matchLibraryRecordsToPages } from "./matcher.js";
 import { llmAssistedRecords, type LlmAssistFailure } from "./llm-assist.js";
+import type { IntentLibraryRecordV3 } from "@intentvisible/core-schema";
 import type { StoredMarketingMapEntry } from "../marketing-map/graph.js";
 import type { ProductInventoryRun } from "../product-inventory/types.js";
 import type { SiteIntentMatchRun, SiteIntentMode } from "./types.js";
@@ -37,6 +38,20 @@ export interface SiteIntentPipelineDeps {
   clock: Clock;
   /** Optional provider adapter — required only for llm_assisted runs. */
   llm?: LlmAdapter;
+  /**
+   * Optional current intent-library records (correction spec §2 diagram:
+   * the Intent Library feeds Product Landing Pages via site-intent
+   * mapping). When present and non-empty the match runs over the
+   * canonical library records — approved first, then by intent id —
+   * instead of the map's persona-less intent topics.
+   */
+  readLibraryRecords?: (shopId: string) => Promise<IntentLibraryRecordV3[]>;
+  /**
+   * Called after a regenerated run is persisted — the Intent Library's
+   * landing_urls sync subscribes here. Never awaited on idempotent
+   * returns: an unchanged run writes nothing anywhere.
+   */
+  afterRun?: (shopId: string, run: SiteIntentMatchRun) => Promise<void>;
   log?: (event: string) => void;
 }
 
@@ -65,7 +80,12 @@ export class SiteIntentPipeline {
   private readonly readMarketingMap: MarketingMapEntryReader;
   private readonly readInventory: InventoryRunReader;
   private readonly clock: Clock;
+  /** Optional provider adapter — required only for llm_assisted runs. */
   private readonly llm: LlmAdapter | undefined;
+  private readonly readLibraryRecords:
+    | ((shopId: string) => Promise<IntentLibraryRecordV3[]>)
+    | undefined;
+  private readonly afterRun: ((shopId: string, run: SiteIntentMatchRun) => Promise<void>) | undefined;
   private readonly log: (event: string) => void;
 
   constructor(deps: SiteIntentPipelineDeps) {
@@ -74,6 +94,8 @@ export class SiteIntentPipeline {
     this.readInventory = deps.readInventory;
     this.clock = deps.clock;
     this.llm = deps.llm;
+    this.readLibraryRecords = deps.readLibraryRecords;
+    this.afterRun = deps.afterRun;
     this.log = deps.log ?? ((_event: string) => {});
   }
 
@@ -133,7 +155,21 @@ export class SiteIntentPipeline {
       }
       intents = assisted.intents;
     } else {
-      intents = matchIntentsToPages({ graph: mapEntry.map.graph, inventory, mode });
+      const libraryRecords = this.readLibraryRecords === undefined ? [] : await this.readLibraryRecords(shopId);
+      if (libraryRecords.length > 0) {
+        // The library is the canonical intent source once it exists —
+        // approved records first, then by id, so the match order (and
+        // therefore the products-page intent column) is deterministic.
+        const ordered = [...libraryRecords].sort(
+          (a, b) =>
+            Number(a.review_status === "approved") - Number(b.review_status === "approved") ||
+            a.intent_id.localeCompare(b.intent_id),
+        );
+        intents = matchLibraryRecordsToPages({ records: ordered, graph: mapEntry.map.graph, inventory });
+      } else {
+        // Pre-library fallback: the map's persona-less intent topics.
+        intents = matchIntentsToPages({ graph: mapEntry.map.graph, inventory, mode });
+      }
     }
 
     const key = matchContentKey({
@@ -173,6 +209,9 @@ export class SiteIntentPipeline {
         `(${mode}) over map v${run.mapVersion} + inventory v${run.inventoryVersion} — ` +
         `${intents.filter((record) => record.status === "matched").length}/${intents.length} intents matched`,
     );
+    if (this.afterRun !== undefined) {
+      await this.afterRun(shopId, run);
+    }
     return { ok: true, run, regenerated: true };
   }
 }

@@ -47,6 +47,8 @@ import { createEnrichmentRun } from "./plugin/keyword-enrichment/service.js";
 import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
 import { latestIntentVoidRates } from "./plugin/intent-library/visibility-void.js";
+import { SiteIntentPipeline } from "./plugin/site-intent/pipeline.js";
+import { DrizzleSiteIntentStore } from "./plugin/site-intent/store.js";
 import {
   DrizzleVisibilityPromptSetStore,
   DrizzleVisibilityRunStore,
@@ -133,7 +135,7 @@ async function livePluginDepsFromEnv(
   llmAdapter: FetchChatAdapter,
   snapshotRoot: string,
 ): Promise<
-  Pick<ApiDeps, "brandKnowledge" | "marketingMap" | "productInventory" | "intentLibrary"> | null
+  Pick<ApiDeps, "brandKnowledge" | "marketingMap" | "productInventory" | "intentLibrary" | "siteIntent"> | null
 > {
   const dbPath = process.env.PLUGIN_DATABASE_PATH;
   if (dbPath === undefined) {
@@ -183,11 +185,12 @@ async function livePluginDepsFromEnv(
   // every record stays not_requested (spec §4 T4).
   const tregClient =
     process.env.TREG_TOKEN === undefined ? null : new TregDataForSeoClient(process.env.TREG_TOKEN);
+  const intentLibraryStore = new DrizzleIntentLibraryStore(pluginDb);
   const intentLibraryPipeline = new IntentLibraryPipeline({
     mapPipeline: marketingMapPipeline,
     readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
     readProductInventory: (shopId) => inventoryStore.latest(shopId),
-    store: new DrizzleIntentLibraryStore(pluginDb),
+    store: intentLibraryStore,
     adapter: llmAdapter,
     clock,
     log: (...parts) => console.log(...parts),
@@ -226,6 +229,21 @@ async function livePluginDepsFromEnv(
         shopId,
       ),
   });
+  // Site-intent matching (correction spec §2 diagram): the library is the
+  // canonical intent source once it exists — the match runs over its
+  // records, and each regenerated run writes the matched urls back into
+  // the records' landing_urls (the coverage data the products page reads).
+  const siteIntentPipeline = new SiteIntentPipeline({
+    store: new DrizzleSiteIntentStore(pluginDb),
+    readMarketingMap: (shopId) => mapStore.current(shopId),
+    readInventory: (shopId) => inventoryStore.latest(shopId),
+    readLibraryRecords: (shopId) => intentLibraryStore.currentRecords(shopId),
+    afterRun: async (shopId, run) => {
+      await intentLibraryPipeline.syncLandingUrls(shopId, run);
+    },
+    clock,
+    log: (...parts) => console.log(...parts),
+  });
 
   return {
     brandKnowledge: { shops, pipeline: brandKnowledgePipeline },
@@ -247,6 +265,12 @@ async function livePluginDepsFromEnv(
         const run = await enrichmentStore.latest(shopId);
         return run === null ? null : { id: run.id, version: run.version };
       },
+      dataMode: "provider_measured",
+    },
+    siteIntent: {
+      shops,
+      pipeline: siteIntentPipeline,
+      dataMode: "provider_measured",
     },
   };
 }

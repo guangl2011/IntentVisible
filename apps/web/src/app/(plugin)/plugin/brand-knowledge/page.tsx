@@ -8,6 +8,7 @@ import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
 import type { BrandKnowledgeStateResponse, RunDataMode } from "../../../../lib/plugin/types";
 import { BrandKnowledgeView } from "../components/brand-knowledge-view";
 import { BackLink } from "../components/back-link";
+import { DemoBanner } from "../components/demo-banner";
 import { usePluginPage } from "../use-plugin-page";
 
 /**
@@ -120,6 +121,7 @@ export default function BrandKnowledgePage() {
   return (
     <>
       <BackLink href="/plugin/library" label={t.backTo.library} />
+      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
       <BrandKnowledgeView
         loaded={result}
         generating={generating}

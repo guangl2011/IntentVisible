@@ -3,6 +3,10 @@ import { E2E_CRON_SECRET, E2E_DATABASE_URL, E2E_PASSCODE } from "./e2e/config-ur
 
 export default defineConfig({
   testDir: "e2e",
+  // The live-mode acceptance journey boots its own unseeded servers from
+  // playwright.live.config.ts — the fixture stack must never pick it up
+  // (its webServers would fight the fixture config for port 3000 in CI).
+  testIgnore: "**/live/**",
   timeout: 30_000,
   // CI refuses a stray --grep/--forbid-only mistake; traces keep failing CI
   // runs debuggable via the uploaded report artifact.
