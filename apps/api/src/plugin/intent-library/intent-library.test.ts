@@ -1,0 +1,672 @@
+/**
+ * Tests for the Intent Library (correction spec §4 T3): the recorded
+ * Solix fixture drives every LLM call — no test touches the network.
+ * Covered: the Drizzle store's version contract, the async job chain
+ * (T2 map → T3 expansion, T4/T5 planned), idempotent regeneration,
+ * merchant-edit preservation and carry-forward, PATCH versioning and
+ * audit, the route surface (generate/list/record/patch), the live-mode
+ * compatibility read, and the correction-spec §4 T3 acceptance criteria
+ * on the Solix fixture — including the seed being unreachable in live
+ * mode.
+ */
+
+import { describe, expect, it } from "vitest";
+import Fastify from "fastify";
+import type { FastifyInstance } from "fastify";
+
+import { migratePluginDb, openPluginDb } from "@intentvisible/plugin-schema";
+import type { PluginDb } from "@intentvisible/plugin-schema";
+import { IntentLibraryRecordV3Schema, type IntentLibraryRecordV3 } from "@intentvisible/core-schema";
+
+import { MarketingMapPipeline, type MarketingMapPipelineDeps } from "../marketing-map/pipeline.js";
+import type { MarketingMapEntry, MarketingMapStore } from "../marketing-map/store.js";
+import {
+  RECORDED_ABOUT_URL,
+  RECORDED_FAQ_URL,
+  RECORDED_MODEL,
+  RECORDED_NOW,
+  RECORDED_SHOP,
+  RECORDED_S2000_URL,
+  recordedInventory,
+  recordedKb,
+} from "../marketing-map/recorded-fixture.js";
+import { DrizzleIntentLibraryStore } from "./store.js";
+import { reassociateEditedRecords, IntentLibraryPipeline } from "./pipeline.js";
+import { registerIntentLibraryRoutes } from "./routes.js";
+import {
+  RECORDED_EXPANSION_INTENT_COUNT,
+  recordedLibraryAdapter,
+} from "./recorded-fixture.js";
+
+const SHOP = RECORDED_SHOP;
+const MODEL = RECORDED_MODEL;
+const FIXED_NOW = RECORDED_NOW;
+const PRODUCT_TITLE = "S2000 Portable Power Station";
+
+const KB = recordedKb();
+const INVENTORY = recordedInventory();
+const fixedClock = { nowMs: () => Date.parse(FIXED_NOW), isoNow: () => FIXED_NOW, sleep: async () => {} };
+
+function migratedDb(): PluginDb {
+  const db = openPluginDb(":memory:");
+  migratePluginDb(db);
+  return db;
+}
+
+/** In-memory MarketingMapStore — same shape as the T2 test's. */
+class MemoryMapStore implements MarketingMapStore {
+  readonly rows = new Map<string, MarketingMapEntry>();
+  async current(shopId: string): Promise<MarketingMapEntry | null> {
+    const all = [...this.rows.values()].filter((row) => row.shopId === shopId);
+    return all.sort((a, b) => b.version - a.version)[0] ?? null;
+  }
+  async nextVersion(shopId: string): Promise<number> {
+    const current = await this.current(shopId);
+    return current === null ? 1 : current.version + 1;
+  }
+  async save(entry: MarketingMapEntry): Promise<void> {
+    this.rows.set(entry.id, entry);
+  }
+}
+
+interface TestHarness {
+  db: PluginDb;
+  store: DrizzleIntentLibraryStore;
+  pipeline: IntentLibraryPipeline;
+  mapPipeline: MarketingMapPipeline;
+  mapStore: MemoryMapStore;
+}
+
+function makeHarness(overrides?: { blockedMapPipeline?: MarketingMapPipeline }): TestHarness {
+  const db = migratedDb();
+  const store = new DrizzleIntentLibraryStore(db);
+  const mapStore = new MemoryMapStore();
+  const adapter = recordedLibraryAdapter();
+  const mapPipeline =
+    overrides?.blockedMapPipeline ??
+    new MarketingMapPipeline({
+      mapStore,
+      readBrandKnowledge: async () => KB,
+      readProductInventory: async () => INVENTORY,
+      adapter,
+      clock: fixedClock,
+    } satisfies MarketingMapPipelineDeps);
+  const pipeline = new IntentLibraryPipeline({
+    mapPipeline,
+    readBrandKnowledge: async () => KB,
+    readProductInventory: async () => INVENTORY,
+    store,
+    adapter,
+    clock: fixedClock,
+  });
+  return { db, store, pipeline, mapPipeline, mapStore };
+}
+
+/** Waits until the job leaves queued/running, then returns it. */
+async function settled(pipeline: IntentLibraryPipeline, jobId: string): Promise<NonNullable<Awaited<ReturnType<IntentLibraryPipeline["job"]>>>> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const job = await pipeline.job(jobId);
+    if (job === null) {
+      throw new Error(`job ${jobId} vanished`);
+    }
+    if (job.status !== "queued" && job.status !== "running") {
+      return job;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`job ${jobId} never settled (status ${job.status})`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+interface ListBody {
+  count: number;
+  records: unknown[];
+  facet_counts: {
+    buyer_stage: Record<string, number>;
+    intent_category: Record<string, number>;
+    priority: Record<string, number>;
+    review_status: Record<string, number>;
+    persona: Record<string, number>;
+  };
+  pinned: Record<string, unknown>;
+}
+
+function makeApp(harness: TestHarness): FastifyInstance {
+  const app = Fastify();
+  registerIntentLibraryRoutes(app, {
+    shops: {
+      getShop: async (shopId: string) =>
+        shopId === SHOP
+          ? { shopId, shopDomain: "lib-test.myshopify.com", isDemo: false, installedAt: FIXED_NOW }
+          : null,
+    },
+    pipeline: harness.pipeline,
+    readMap: (shopId) => harness.mapStore.current(shopId),
+    readEnrichmentRun: async () => null,
+  });
+  return app;
+}
+
+describe("IntentLibraryPipeline — the async generation chain", () => {
+  it("runs T2 map then T3 expansion to completion, leaving T4/T5 planned", async () => {
+    const { pipeline } = makeHarness();
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    // The 202 contract: the job exists before any work finishes (it may
+    // already be running — the queue hands the chain off synchronously).
+    const queued = await pipeline.job(start.job.job_id);
+    expect(["queued", "running"]).toContain(queued?.status);
+
+    const job = await settled(pipeline, start.job.job_id);
+    expect(job.status).toBe("complete");
+    expect(job.error).toBeNull();
+    expect(job.steps.find((step) => step.step === "marketing_map")).toMatchObject({
+      status: "complete",
+      detail: expect.stringContaining("map v1"),
+    });
+    expect(job.steps.find((step) => step.step === "intent_expansion")).toMatchObject({
+      status: "complete",
+      detail: expect.stringContaining(`${RECORDED_EXPANSION_INTENT_COUNT} version(s)`),
+    });
+    expect(job.records_written).toBe(RECORDED_EXPANSION_INTENT_COUNT);
+    expect(job.steps.find((step) => step.step === "demand_enrichment")).toMatchObject({
+      status: "planned",
+      detail: expect.stringContaining("T4"),
+    });
+    expect(job.steps.find((step) => step.step === "prompt_generation")).toMatchObject({
+      status: "planned",
+      detail: expect.stringContaining("T5"),
+    });
+
+    const records = await pipeline.current(SHOP);
+    expect(records).toHaveLength(RECORDED_EXPANSION_INTENT_COUNT);
+    // Every stored record carries the recorded model's provenance.
+    for (const record of records) {
+      expect(record.generation_model).toBe(MODEL);
+      expect(record.generation_method).toBe("llm_with_page_evidence");
+    }
+  });
+
+  it("refuses a second start while a job is active", async () => {
+    // A map pipeline that never finishes holds the job in `running`.
+    const blocked = new Promise<never>(() => {});
+    const { pipeline } = makeHarness({
+      blockedMapPipeline: {
+        generate: () => blocked,
+      } as unknown as MarketingMapPipeline,
+    });
+
+    const first = await pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    const second = await pipeline.start(SHOP);
+    expect(second).toMatchObject({ ok: false, reason: "generation_in_progress" });
+  });
+
+  it("is idempotent: an unchanged regeneration writes nothing and keeps review state", async () => {
+    const { pipeline, store } = makeHarness();
+    const first = await pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    await settled(pipeline, first.job.job_id);
+
+    // A merchant approves one intent, then the chain runs again.
+    const before = await pipeline.current(SHOP);
+    const target = before[0];
+    expect(target).toBeDefined();
+    const patched = await pipeline.patch(SHOP, target!.intent_id, { review_status: "approved" });
+    expect(patched.ok).toBe(true);
+
+    const second = await pipeline.start(SHOP);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    const job = await settled(pipeline, second.job.job_id);
+    expect(job.status).toBe("complete");
+    expect(job.records_written).toBe(0);
+
+    const after = await pipeline.current(SHOP);
+    expect(after).toHaveLength(RECORDED_EXPANSION_INTENT_COUNT);
+    // The patched record sits at v2 (its review-status write); the
+    // regeneration wrote nothing, so every other intent stays at v1.
+    for (const record of after) {
+      expect(record.intent_version).toBe(record.intent_id === target!.intent_id ? 2 : 1);
+    }
+    expect((await store.listAudit(SHOP, target!.intent_id)).map((entry) => entry.toVersion)).toEqual([2, 1]);
+    const approved = await pipeline.record(SHOP, target!.intent_id);
+    expect(approved).toMatchObject({ review_status: "approved", merchant_edited: false });
+  });
+
+  it("re-associates a regenerated renamed intent and writes no redundant version", async () => {
+    const { pipeline } = makeHarness();
+    const first = await pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    await settled(pipeline, first.job.job_id);
+
+    const before = await pipeline.current(SHOP);
+    const target = before[0];
+    expect(target).toBeDefined();
+    const edited = await pipeline.patch(SHOP, target!.intent_id, {
+      intent_name: "merchant renamed intent",
+      pain_point: "merchant reworded pain point",
+    });
+    expect(edited.ok).toBe(true);
+
+    // The replay produces the same content the merchant's edit replaced.
+    // The regenerated draft must re-attach to the edited intent (no
+    // duplicate), and the merged content equals the stored edit — so
+    // nothing is written.
+    const second = await pipeline.start(SHOP);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    const job = await settled(pipeline, second.job.job_id);
+    expect(job.status).toBe("complete");
+    expect(job.records_written).toBe(0);
+
+    const after = await pipeline.current(SHOP);
+    expect(after).toHaveLength(RECORDED_EXPANSION_INTENT_COUNT);
+    const carried = await pipeline.record(SHOP, target!.intent_id);
+    expect(carried).toMatchObject({
+      intent_version: 2,
+      intent_name: "merchant renamed intent",
+      pain_point: "merchant reworded pain point",
+      merchant_edited: true,
+      review_status: "draft",
+    });
+  });
+
+  it("re-associates generated records onto edited intents only when the anchor is unambiguous", () => {
+    const storedBase = {
+      scope: "brand" as const,
+      brand_id: "brand_solix",
+      country: "US",
+      language: "en",
+      persona_id: "persona_rv_boondocker",
+      scenario_id: "scenario_rv_daily_pain",
+      scenario_type: "daily_pain" as const,
+      buyer_stage: "Problem Discovery" as const,
+      intent_category: "Educational" as const,
+      evidence_urls: ["https://e.example/a"],
+      demand: { keywords: ["k1"], monthly_search_volume: null, cpc: null, competition: null, status: "not_requested" as const, source: null, enrichment_run_id: null, enrichment_version: null },
+    };
+    const stored: IntentLibraryRecordV3 = IntentLibraryRecordV3Schema.parse({
+      schema_version: "3.0.0",
+      intent_id: "int_edited",
+      intent_version: 2,
+      ...storedBase,
+      intent_name: "merchant renamed intent",
+      persona: "RV Boondocker",
+      pain_point: "merchant reworded pain point",
+      prompts: [{ prompt_id: "prompt_1", text: "a prompt", funnel_stage: "category_discovery", branded: false, language: "en" }],
+      recommended_content: { angle: "a", required_proof: "b", recommended_cta: "c" },
+      landing_urls: [],
+      sku_ids: [],
+      generation_method: "llm_with_page_evidence",
+      generation_model: "fixture-model-1",
+      generated_at: FIXED_NOW,
+      measurement_status: "not_measured",
+      measurement_source: null,
+      visibility_pct: null,
+      confidence: "low",
+      priority: { tier: null, volume_tier: null, fit_score: 0.5, void_rate_pct: null, status: "unscored", unscored_reason: "volume_not_measured" },
+      review_status: "draft",
+      merchant_edited: true,
+    });
+    const regeneratedDraft = {
+      ...stored,
+      intent_id: "int_renamed_copy",
+      intent_version: 1,
+      intent_name: "how long a power station runs a 12v fridge overnight",
+      pain_point: "the original model pain point",
+      merchant_edited: false,
+    };
+    // Unambiguous anchor match → the draft joins the edited intent.
+    const single = reassociateEditedRecords([regeneratedDraft], [stored]);
+    expect(single.get(regeneratedDraft)).toBe("int_edited");
+
+    // A second stored record with the same anchor makes the match ambiguous
+    // — the draft stays a fresh intent rather than guessing.
+    const twin = { ...stored, intent_id: "int_edited_twin" };
+    expect(reassociateEditedRecords([regeneratedDraft], [stored, twin]).size).toBe(0);
+
+    // A generated record that already matched a stored id is never remapped.
+    const matched = { ...regeneratedDraft, intent_id: "int_edited" };
+    expect(reassociateEditedRecords([matched], [stored]).size).toBe(0);
+  });
+});
+
+describe("IntentLibraryPipeline — the merchant PATCH", () => {
+  async function seeded(harness: TestHarness): Promise<void> {
+    const start = await harness.pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    await settled(harness.pipeline, start.job.job_id);
+  }
+
+  it("writes a new version and an audit row for a content edit", async () => {
+    const harness = makeHarness();
+    await seeded(harness);
+    const before = await harness.pipeline.current(SHOP);
+    const target = before[0]!;
+
+    const outcome = await harness.pipeline.patch(SHOP, target.intent_id, {
+      intent_name: "renamed intent",
+      prompts: [{ text: "a rewritten prompt", funnel_stage: "category_discovery" }],
+      recommended_content: { angle: "rewritten angle" },
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.record).toMatchObject({
+      intent_version: 2,
+      intent_name: "renamed intent",
+      merchant_edited: true,
+      review_status: "draft",
+    });
+    expect(outcome.record.recommended_content).toMatchObject({
+      angle: "rewritten angle",
+      required_proof: target.recommended_content.required_proof,
+    });
+    expect(outcome.record.prompts[0]).toMatchObject({
+      text: "a rewritten prompt",
+      funnel_stage: "category_discovery",
+    });
+
+    const audit = await harness.pipeline.audit(SHOP, target.intent_id);
+    expect(audit[0]).toMatchObject({
+      intentId: target.intent_id,
+      fromVersion: 1,
+      toVersion: 2,
+      changeSource: "merchant_edit",
+      patch: JSON.stringify({ intent_name: "renamed intent", prompts: [{ text: "a rewritten prompt", funnel_stage: "category_discovery" }], recommended_content: { angle: "rewritten angle" } }),
+    });
+  });
+
+  it("keeps merchant_edited false for a review-status-only patch", async () => {
+    const harness = makeHarness();
+    await seeded(harness);
+    const before = await harness.pipeline.current(SHOP);
+    const target = before[0]!;
+
+    const outcome = await harness.pipeline.patch(SHOP, target.intent_id, {
+      review_status: "approved",
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.record).toMatchObject({ review_status: "approved", merchant_edited: false });
+  });
+
+  it("rejects an empty patch, an unknown intent, and an unknown funnel stage", async () => {
+    const harness = makeHarness();
+    await seeded(harness);
+    const before = await harness.pipeline.current(SHOP);
+    const target = before[0]!;
+
+    expect(await harness.pipeline.patch(SHOP, target.intent_id, {})).toMatchObject({
+      ok: false,
+      reason: "invalid_request",
+    });
+    expect(await harness.pipeline.patch(SHOP, "int_missing", { intent_name: "x" })).toMatchObject({
+      ok: false,
+      reason: "not_found",
+    });
+    expect(
+      await harness.pipeline.patch(SHOP, target.intent_id, {
+        prompts: [{ text: "a prompt", funnel_stage: "Not A Funnel Stage" }],
+      }),
+    ).toMatchObject({ ok: false, reason: "invalid_request" });
+    // The failed patch wrote nothing.
+    expect(await harness.pipeline.record(SHOP, target.intent_id)).toMatchObject({ intent_version: 1 });
+  });
+});
+
+describe("The Drizzle store — version contract", () => {
+  it("serves the highest version per intent and re-validates payloads", async () => {
+    const harness = makeHarness();
+    const start = await harness.pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    await settled(harness.pipeline, start.job.job_id);
+
+    const first = (await harness.pipeline.current(SHOP))[0]!;
+    await harness.pipeline.patch(SHOP, first.intent_id, { intent_name: "second version name" });
+    expect(await harness.pipeline.record(SHOP, first.intent_id)).toMatchObject({
+      intent_version: 2,
+      intent_name: "second version name",
+    });
+  });
+});
+
+describe("Intent Library routes", () => {
+  async function makeRunningApp(): Promise<{ app: FastifyInstance; harness: TestHarness }> {
+    const harness = makeHarness();
+    return { app: makeApp(harness), harness };
+  }
+
+  it("POST generate returns 202 with a queued job and the job endpoint serves it", async () => {
+    const { app, harness } = await makeRunningApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/intent-library/generate",
+      payload: { shop_id: SHOP },
+    });
+    expect(res.statusCode).toBe(202);
+    const { job } = res.json() as { job: { job_id: string; status: string } };
+    expect(["queued", "running"]).toContain(job.status);
+
+    const polled = await app.inject({ method: "GET", url: `/v1/plugin/intent-library/jobs/${job.job_id}` });
+    expect(polled.statusCode).toBe(200);
+
+    await settled(harness.pipeline, job.job_id);
+    const done = await app.inject({ method: "GET", url: `/v1/plugin/intent-library/jobs/${job.job_id}` });
+    expect((done.json() as { job: { status: string } }).job.status).toBe("complete");
+  });
+
+  it("rejects unknown shops, bad bodies, and unknown jobs with typed errors", async () => {
+    const { app } = await makeRunningApp();
+    expect(
+      (await app.inject({ method: "POST", url: "/v1/plugin/intent-library/generate", payload: { shop_id: "shop_nope" } })).json(),
+    ).toMatchObject({ error: { reason: "not_found" } });
+    expect(
+      (await app.inject({ method: "POST", url: "/v1/plugin/intent-library/generate", payload: {} })).statusCode,
+    ).toBe(400);
+    expect(
+      (await app.inject({ method: "GET", url: "/v1/plugin/intent-library/jobs/job_nope" })).json(),
+    ).toMatchObject({ error: { reason: "not_found" } });
+  });
+
+  it("filters the library and reports facets over the whole library", async () => {
+    const { app, harness } = await makeRunningApp();
+    const start = await harness.pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    await settled(harness.pipeline, start.job.job_id);
+
+    const list = await app.inject({ method: "GET", url: `/v1/plugin/intent-library?shop_id=${SHOP}` });
+    expect(list.statusCode).toBe(200);
+    const body = list.json() as ListBody;
+    expect(body.count).toBe(RECORDED_EXPANSION_INTENT_COUNT);
+
+    const stageKey = Object.keys(body.facet_counts.buyer_stage)[0]!;
+    const filtered = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library?shop_id=${SHOP}&stage=${encodeURIComponent(stageKey)}`,
+    });
+    const filteredBody = filtered.json() as ListBody;
+    expect(filteredBody.count).toBe(body.facet_counts.buyer_stage[stageKey]);
+    expect(filteredBody.count).toBeLessThan(body.count);
+    // Facets still describe the whole library.
+    expect(filteredBody.facet_counts.buyer_stage).toEqual(body.facet_counts.buyer_stage);
+
+    const unscored = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library?shop_id=${SHOP}&priority=unscored`,
+    });
+    expect((unscored.json() as ListBody).count).toBe(body.count);
+
+    const unknownStage = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library?shop_id=${SHOP}&stage=Not%20A%20Stage`,
+    });
+    expect(unknownStage.statusCode).toBe(400);
+    const unknownShop = await app.inject({
+      method: "GET",
+      url: "/v1/plugin/intent-library?shop_id=shop_nope",
+    });
+    expect(unknownShop.json()).toMatchObject({ error: { reason: "not_found" } });
+  });
+
+  it("serves the record plus its full evidence chain and audit", async () => {
+    const { app, harness } = await makeRunningApp();
+    const start = await harness.pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    await settled(harness.pipeline, start.job.job_id);
+    const target = (await harness.pipeline.current(SHOP))[0]!;
+
+    const res = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library/${target.intent_id}?shop_id=${SHOP}`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      record: { intent_id: string };
+      chain: { persona: unknown; scenario: unknown; prompts: unknown[]; landing_urls: unknown[]; audit: unknown[] };
+    };
+    expect(body.record.intent_id).toBe(target.intent_id);
+    // The persona and scenario resolve in the pinned map — the chain is
+    // complete, not dangling references.
+    expect(body.chain.persona).not.toBeNull();
+    expect(body.chain.scenario).not.toBeNull();
+    expect(body.chain.prompts.length).toBeGreaterThan(0);
+    // Landing URLs stay empty until the site-intent matching pass exists —
+    // the chain renders the coverage gap truthfully, never a filler URL.
+    expect(body.chain.landing_urls).toEqual([]);
+    expect(body.chain.audit).toHaveLength(1);
+    expect(body.chain.audit[0]).toMatchObject({ fromVersion: 0, toVersion: 1 });
+
+    expect(
+      (await app.inject({ method: "GET", url: `/v1/plugin/intent-library/int_nope?shop_id=${SHOP}` })).json(),
+    ).toMatchObject({ error: { reason: "not_found" } });
+  });
+
+  it("PATCHes over HTTP and writes a new version", async () => {
+    const { app, harness } = await makeRunningApp();
+    const start = await harness.pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    await settled(harness.pipeline, start.job.job_id);
+    const target = (await harness.pipeline.current(SHOP))[0]!;
+
+    const patched = await app.inject({
+      method: "PATCH",
+      url: `/v1/plugin/intent-library/${target.intent_id}?shop_id=${SHOP}`,
+      payload: { intent_name: "http renamed", review_status: "approved" },
+    });
+    expect(patched.statusCode).toBe(200);
+    expect((patched.json() as { record: { intent_name: string; intent_version: number } }).record).toMatchObject({
+      intent_name: "http renamed",
+      intent_version: 2,
+    });
+
+    expect(
+      (await app.inject({
+        method: "PATCH",
+        url: `/v1/plugin/intent-library/${target.intent_id}?shop_id=${SHOP}`,
+        payload: {},
+      })).statusCode,
+    ).toBe(400);
+    expect(
+      (await app.inject({
+        method: "PATCH",
+        url: "/v1/plugin/intent-library/int_nope?shop_id=shop_nope",
+        payload: { intent_name: "x" },
+      })).json(),
+    ).toMatchObject({ error: { reason: "not_found" } });
+  });
+
+  it("keeps the compat read live: v3 records only, never the seed", async () => {
+    const { app, harness } = await makeRunningApp();
+    // Before any generation the live compat read is empty — a seed-backed
+    // server would return the demo shop's seeded v1 units here.
+    const empty = await app.inject({ method: "GET", url: `/v1/plugin/shops/${SHOP}/intents` });
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json()).toMatchObject({ data_mode: "live", count: 0, intents: [] });
+
+    const start = await harness.pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    await settled(harness.pipeline, start.job.job_id);
+
+    const res = await app.inject({ method: "GET", url: `/v1/plugin/shops/${SHOP}/intents` });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { data_mode: string; count: number; intents: unknown[] };
+    expect(body.data_mode).toBe("live");
+    expect(body.count).toBe(RECORDED_EXPANSION_INTENT_COUNT);
+    for (const record of body.intents) {
+      expect(() => IntentLibraryRecordV3Schema.parse(record)).not.toThrow();
+    }
+  });
+});
+
+describe("Correction-spec §4 T3 acceptance — the Solix fixture", () => {
+  it("generates ≥15 intents over ≥4 stages and ≥4 categories with zero product-title names, all v3-valid", async () => {
+    const harness = makeHarness();
+    const app = makeApp(harness);
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/intent-library/generate",
+      payload: { shop_id: SHOP },
+    });
+    expect(res.statusCode).toBe(202);
+    const { job } = res.json() as { job: { job_id: string } };
+    const done = await settled(harness.pipeline, job.job_id);
+    expect(done.status).toBe("complete");
+
+    const list = await app.inject({ method: "GET", url: `/v1/plugin/intent-library?shop_id=${SHOP}` });
+    expect(list.statusCode).toBe(200);
+    const body = list.json() as ListBody;
+
+    // ≥ 15 intents.
+    expect(body.records.length).toBeGreaterThanOrEqual(15);
+    // Spanning ≥ 4 buyer stages and ≥ 4 categories.
+    expect(Object.keys(body.facet_counts.buyer_stage).length).toBeGreaterThanOrEqual(4);
+    expect(Object.keys(body.facet_counts.intent_category).length).toBeGreaterThanOrEqual(4);
+    // Zero intents whose name equals a product title (case-insensitive).
+    for (const record of body.records as { intent_name: string }[]) {
+      expect(record.intent_name.toLowerCase()).not.toBe(PRODUCT_TITLE.toLowerCase());
+    }
+    // Every record validates against the v3 contract.
+    for (const record of body.records) {
+      expect(() => IntentLibraryRecordV3Schema.parse(record)).not.toThrow();
+    }
+    // Evidence-or-assumption: every record cites the recorded registry.
+    for (const record of body.records as { evidence_urls: string[] }[]) {
+      expect(record.evidence_urls.length).toBeGreaterThan(0);
+      for (const url of record.evidence_urls) {
+        expect([RECORDED_ABOUT_URL, RECORDED_FAQ_URL, RECORDED_S2000_URL]).toContain(url);
+      }
+    }
+  });
+
+  it("never reaches the seed: the live compat read serves library rows only", async () => {
+    // The harness composes exactly what the live server composes — plugin
+    // stores and the Intent Library surface, no seed-backed routes.
+    const harness = makeHarness();
+    const app = makeApp(harness);
+
+    // Before generation: live mode has an empty library, so the compat
+    // read returns zero intents. The seed-backed surface would return the
+    // fixture shop's seeded units for any shop id it knows.
+    const empty = await app.inject({ method: "GET", url: `/v1/plugin/shops/any_shop/intents` });
+    expect(empty.statusCode).toBe(404);
+    expect(empty.json()).toMatchObject({ error: { reason: "not_found" } });
+
+    // And the demo shop the fixtures server seeds is unknown to the live
+    // surface — the seed never leaks through shop lookup.
+    const seededShopProbe = await app.inject({ method: "GET", url: `/v1/plugin/intent-library?shop_id=demo_shop` });
+    expect(seededShopProbe.statusCode).toBe(404);
+  });
+});

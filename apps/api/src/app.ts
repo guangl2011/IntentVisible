@@ -62,6 +62,10 @@ import {
   registerSiteIntentRoutes,
   type SiteIntentDeps,
 } from "./plugin/site-intent/routes.js";
+import {
+  registerIntentLibraryRoutes,
+  type IntentLibraryDeps,
+} from "./plugin/intent-library/routes.js";
 
 export interface ApiDeps {
   pipeline: AnalyzePipeline;
@@ -94,6 +98,17 @@ export interface ApiDeps {
    * token is configured), POST /v1/plugin/research/keywords/enrich mounts.
    */
   keywordEnrichment?: KeywordEnrichmentDeps;
+
+  /**
+   * When the Intent Library surface is composed (live mode), the
+   * /v1/plugin/intent-library routes mount: async T2→T3 generation,
+   * filtered library reads with facets and pinned versions, the evidence
+   * chain, the merchant PATCH — and the live read of
+   * /v1/plugin/shops/:shop_id/intents replaces the seed-backed route.
+   * The seed-backed plugin surface and this surface both claim that URL:
+   * an app composes one or the other, never both.
+   */
+  intentLibrary?: IntentLibraryDeps;
 
   /**
    * When the Marketing Map surface is composed, /v1/plugin/marketing-map
@@ -281,6 +296,10 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
 
   if (deps.keywordEnrichment) {
     registerKeywordEnrichmentRoutes(app, deps.keywordEnrichment);
+  }
+
+  if (deps.intentLibrary) {
+    registerIntentLibraryRoutes(app, deps.intentLibrary);
   }
 
   return app;

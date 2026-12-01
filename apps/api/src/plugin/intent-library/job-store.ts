@@ -1,0 +1,103 @@
+/**
+ * In-memory job store for the intent-library generate chain — the same
+ * shape as the brand-knowledge job store: one job id, the shop's job
+ * history, and the active-job guard that keeps two generations from
+ * interleaving writes on one shop's library.
+ */
+
+export const INTENT_LIBRARY_JOB_STATUSES = ["queued", "running", "complete", "failed"] as const;
+export type IntentLibraryJobStatus = (typeof INTENT_LIBRARY_JOB_STATUSES)[number];
+
+/** A job in one of these states owns the shop's library write path. */
+export const ACTIVE_INTENT_LIBRARY_JOB_STATUSES: readonly IntentLibraryJobStatus[] = [
+  "queued",
+  "running",
+];
+
+export function isActiveIntentLibraryJob(status: IntentLibraryJobStatus): boolean {
+  return ACTIVE_INTENT_LIBRARY_JOB_STATUSES.includes(status);
+}
+
+/** The T2 → T3 → T4 → T5 chain steps the correction spec defines. */
+export const INTENT_LIBRARY_JOB_STEPS = [
+  "marketing_map",
+  "intent_expansion",
+  "demand_enrichment",
+  "prompt_generation",
+] as const;
+export type IntentLibraryJobStepName = (typeof INTENT_LIBRARY_JOB_STEPS)[number];
+
+export type IntentLibraryJobStepStatus = "complete" | "failed" | "planned";
+
+export interface IntentLibraryJobStep {
+  step: IntentLibraryJobStepName;
+  status: IntentLibraryJobStepStatus;
+  detail?: string;
+}
+
+export type IntentLibraryFailureReason =
+  | "kb_missing"
+  | "map_llm_unavailable"
+  | "map_llm_invalid_output"
+  | "map_evidence_insufficient"
+  | "llm_unavailable"
+  | "llm_invalid_output"
+  | "expansion_empty"
+  | "internal_error";
+
+export interface IntentLibraryJobError {
+  reason: IntentLibraryFailureReason;
+  detail: string;
+}
+
+export interface IntentLibraryJobRecord {
+  job_id: string;
+  shop_id: string;
+  status: IntentLibraryJobStatus;
+  /** The chain, in spec order — planned steps stay listed until implemented. */
+  steps: IntentLibraryJobStep[];
+  /** Records written by the completed expansion step. */
+  records_written: number;
+  error: IntentLibraryJobError | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export class MemoryIntentLibraryJobStore {
+  private readonly jobs = new Map<string, IntentLibraryJobRecord>();
+  private readonly jobIdsByShop = new Map<string, string[]>();
+
+  async save(job: IntentLibraryJobRecord): Promise<void> {
+    this.jobs.set(job.job_id, { ...job, steps: job.steps.map((step) => ({ ...step })) });
+    const ids = this.jobIdsByShop.get(job.shop_id) ?? [];
+    if (ids[ids.length - 1] !== job.job_id) {
+      ids.push(job.job_id);
+      this.jobIdsByShop.set(job.shop_id, ids);
+    }
+  }
+
+  async get(jobId: string): Promise<IntentLibraryJobRecord | null> {
+    const job = this.jobs.get(jobId);
+    return job ? { ...job, steps: job.steps.map((step) => ({ ...step })) } : null;
+  }
+
+  /** The shop's most recent job, terminal or not. */
+  async latestForShop(shopId: string): Promise<IntentLibraryJobRecord | null> {
+    const ids = this.jobIdsByShop.get(shopId) ?? [];
+    const last = ids[ids.length - 1];
+    const job = last === undefined ? undefined : this.jobs.get(last);
+    return job ? { ...job, steps: job.steps.map((step) => ({ ...step })) } : null;
+  }
+
+  /** The shop's job still holding the write path, if any. */
+  async activeForShop(shopId: string): Promise<IntentLibraryJobRecord | null> {
+    const ids = this.jobIdsByShop.get(shopId) ?? [];
+    for (let index = ids.length - 1; index >= 0; index -= 1) {
+      const job = ids[index] === undefined ? undefined : this.jobs.get(ids[index]!);
+      if (job && isActiveIntentLibraryJob(job.status)) {
+        return { ...job, steps: job.steps.map((step) => ({ ...step })) };
+      }
+    }
+    return null;
+  }
+}

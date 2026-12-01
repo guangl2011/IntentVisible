@@ -1,0 +1,486 @@
+/**
+ * The Intent Library pipeline (correction spec §4 T3): an async job
+ * running the chain T2 (Marketing Map, idempotent) → T3 (scenario-targeted
+ * intent expansion). T4 (demand enrichment) and T5 (buyer-voice prompt
+ * generation) stay in the job's step list as planned steps the chain
+ * stops before — the job status reflects exactly what ran.
+ *
+ * Versioning contract: rows are insert-only. The engine's dedup assigns
+ * ids and change-only versions against the stored library view; the merge
+ * here then (a) skips a record whose content digest equals the stored
+ * current digest — an unchanged intent keeps its version, review_status
+ * and merchant_edited untouched, (b) carries the merchant-edited fields
+ * (intent_name, pain_point, prompts, recommended_content) forward onto a
+ * new version when the stored record was merchant-edited, resetting only
+ * review_status so changed content re-enters review. Nothing is ever
+ * deleted; the audit trail records every version-creating event.
+ */
+
+import { randomUUID } from "node:crypto";
+
+import {
+  BUYER_STAGE_V2_TO_FUNNEL_STAGE,
+  type IntentLibraryRecordV3,
+  IntentLibraryRecordV3Schema,
+  type REVIEW_STATUSES,
+} from "@intentvisible/core-schema";
+import {
+  kbEvidenceRegistry,
+  libraryRecordContentKey,
+  runLibraryExpansion,
+  summaryOfLibraryRecord,
+  type LlmAdapter,
+} from "@intentvisible/intent-engine";
+import type { Clock } from "@intentvisible/url-extractor";
+
+import { readKbBrandName } from "../marketing-map/generate.js";
+import type {
+  BrandKnowledgeReader,
+  MarketingMapPipeline,
+  ProductInventoryReader,
+} from "../marketing-map/pipeline.js";
+import {
+  MemoryIntentLibraryJobStore,
+  type IntentLibraryFailureReason,
+  type IntentLibraryJobRecord,
+  type IntentLibraryJobStep,
+} from "./job-store.js";
+import type { IntentLibraryStore } from "./store.js";
+
+export interface IntentLibraryPipelineDeps {
+  mapPipeline: MarketingMapPipeline;
+  readBrandKnowledge: BrandKnowledgeReader;
+  readProductInventory: ProductInventoryReader;
+  store: IntentLibraryStore;
+  adapter: LlmAdapter;
+  clock: Clock;
+  log?: (...parts: unknown[]) => void;
+}
+
+export type IntentLibraryStartOutcome =
+  | { ok: true; job: IntentLibraryJobRecord }
+  | { ok: false; reason: "generation_in_progress"; detail: string };
+
+export type IntentLibraryPatchBody = {
+  intent_name?: string;
+  pain_point?: string;
+  prompts?: { text: string; funnel_stage?: string }[];
+  recommended_content?: { angle?: string; required_proof?: string; recommended_cta?: string };
+  review_status?: (typeof REVIEW_STATUSES)[number];
+};
+
+export type IntentLibraryPatchOutcome =
+  | { ok: true; record: IntentLibraryRecordV3 }
+  | { ok: false; reason: "not_found" | "invalid_request"; detail: string };
+
+export class IntentLibraryPipeline {
+  private readonly mapPipeline: MarketingMapPipeline;
+  private readonly readBrandKnowledge: BrandKnowledgeReader;
+  private readonly readProductInventory: ProductInventoryReader;
+  private readonly store: IntentLibraryStore;
+  private readonly adapter: LlmAdapter;
+  private readonly clock: Clock;
+  private readonly log: (...parts: unknown[]) => void;
+  private readonly jobs: MemoryIntentLibraryJobStore;
+
+  constructor(deps: IntentLibraryPipelineDeps & { jobs?: MemoryIntentLibraryJobStore }) {
+    this.mapPipeline = deps.mapPipeline;
+    this.readBrandKnowledge = deps.readBrandKnowledge;
+    this.readProductInventory = deps.readProductInventory;
+    this.store = deps.store;
+    this.adapter = deps.adapter;
+    this.clock = deps.clock;
+    this.log = deps.log ?? (() => {});
+    this.jobs = deps.jobs ?? new MemoryIntentLibraryJobStore();
+  }
+
+  /**
+   * Creates the job in `queued` state and hands the chain to the queue —
+   * returns immediately, like the brand-knowledge generate. One active
+   * job per shop: a second start while one runs is a typed conflict.
+   */
+  async start(shopId: string): Promise<IntentLibraryStartOutcome> {
+    const active = await this.jobs.activeForShop(shopId);
+    if (active !== null) {
+      return {
+        ok: false,
+        reason: "generation_in_progress",
+        detail: `cannot generate while job ${active.job_id} is ${active.status} — wait for it to finish`,
+      };
+    }
+    const now = this.clock.isoNow();
+    const job: IntentLibraryJobRecord = {
+      job_id: `intent_library_job_${randomUUID()}`,
+      shop_id: shopId,
+      status: "queued",
+      steps: [
+        { step: "marketing_map", status: "planned" },
+        { step: "intent_expansion", status: "planned" },
+        {
+          step: "demand_enrichment",
+          status: "planned",
+          detail: "planned (spec T4) — not implemented yet; the chain stops after implemented steps",
+        },
+        {
+          step: "prompt_generation",
+          status: "planned",
+          detail: "planned (spec T5) — not implemented yet; the chain stops after implemented steps",
+        },
+      ],
+      records_written: 0,
+      error: null,
+      created_at: now,
+      updated_at: now,
+    };
+    await this.jobs.save(job);
+    this.queueRun(job);
+    return { ok: true, job };
+  }
+
+  async job(jobId: string): Promise<IntentLibraryJobRecord | null> {
+    return this.jobs.get(jobId);
+  }
+
+  /** The shop's current (highest-version) library records. */
+  async current(shopId: string): Promise<IntentLibraryRecordV3[]> {
+    return this.store.currentRecords(shopId);
+  }
+
+  async record(shopId: string, intentId: string): Promise<IntentLibraryRecordV3 | null> {
+    return this.store.getRecord(shopId, intentId);
+  }
+
+  /** The audit trail for one intent, newest first. */
+  async audit(shopId: string, intentId: string) {
+    return this.store.listAudit(shopId, intentId);
+  }
+
+  /**
+   * The merchant PATCH: edits content fields and/or sets review_status,
+   * writing a new version plus an audit row. Every PATCH writes a new
+   * version — the previous version stays as stored history.
+   */
+  async patch(
+    shopId: string,
+    intentId: string,
+    body: IntentLibraryPatchBody,
+  ): Promise<IntentLibraryPatchOutcome> {
+    const stored = await this.store.getRecord(shopId, intentId);
+    if (stored === null) {
+      return { ok: false, reason: "not_found", detail: `no intent ${intentId} for shop ${shopId}` };
+    }
+
+    const contentFieldsChanged =
+      body.intent_name !== undefined ||
+      body.pain_point !== undefined ||
+      body.prompts !== undefined ||
+      body.recommended_content !== undefined;
+
+    const applied: IntentLibraryPatchBody = {};
+    if (body.intent_name !== undefined) applied.intent_name = body.intent_name;
+    if (body.pain_point !== undefined) applied.pain_point = body.pain_point;
+    if (body.prompts !== undefined) applied.prompts = body.prompts;
+    if (body.recommended_content !== undefined) applied.recommended_content = body.recommended_content;
+    if (body.review_status !== undefined) {
+      applied.review_status = body.review_status;
+    }
+    if (Object.keys(applied).length === 0) {
+      return { ok: false, reason: "invalid_request", detail: "the patch carries no editable field" };
+    }
+
+    const defaultFunnelStage = BUYER_STAGE_V2_TO_FUNNEL_STAGE[stored.buyer_stage];
+    // Minted deterministically from the intent id + ordinal — unique within
+    // the new version's prompt list; the seed they replace is stored history.
+    const candidate = {
+      ...stored,
+      intent_version: stored.intent_version + 1,
+      intent_name: body.intent_name ?? stored.intent_name,
+      pain_point: body.pain_point ?? stored.pain_point,
+      prompts:
+        body.prompts === undefined
+          ? stored.prompts
+          : body.prompts.map((prompt, index) => ({
+              prompt_id: `prompt_${stored.intent_id.replace(/^int_/, "")}_${index + 1}`,
+              text: prompt.text,
+              funnel_stage: prompt.funnel_stage ?? defaultFunnelStage,
+              branded: stored.prompts[index]?.branded ?? false,
+              language: stored.language,
+            })),
+      recommended_content: body.recommended_content
+        ? {
+            angle: body.recommended_content.angle ?? stored.recommended_content.angle,
+            required_proof:
+              body.recommended_content.required_proof ?? stored.recommended_content.required_proof,
+            recommended_cta:
+              body.recommended_content.recommended_cta ?? stored.recommended_content.recommended_cta,
+          }
+        : stored.recommended_content,
+      review_status: body.review_status ?? stored.review_status,
+      merchant_edited: stored.merchant_edited || contentFieldsChanged,
+    };
+
+    try {
+      // The v3 contract is the write gate — a shape violation is a typed
+      // invalid_request, never a stored bad row.
+      const validated = IntentLibraryRecordV3Schema.parse(candidate);
+      await this.store.saveVersion(shopId, validated, {
+        fromVersion: stored.intent_version,
+        changeSource: "merchant_edit",
+        patch: JSON.stringify(applied),
+        createdAt: this.clock.isoNow(),
+      });
+      return { ok: true, record: validated };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: "invalid_request",
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // The chain
+  // -------------------------------------------------------------------------
+
+  private queueRun(job: IntentLibraryJobRecord): void {
+    void this.run(job).catch((error: unknown) => {
+      // A bug escaped the typed failure mapping — surface it, never swallow.
+      this.log(`[intent-library] job ${job.job_id} escaped its error handling: ${String(error)}`);
+    });
+  }
+
+  private async run(job: IntentLibraryJobRecord): Promise<void> {
+    job.status = "running";
+    job.updated_at = this.clock.isoNow();
+    await this.jobs.save(job);
+    try {
+      await this.runChain(job);
+      job.status = "complete";
+      job.updated_at = this.clock.isoNow();
+      await this.jobs.save(job);
+    } catch (error) {
+      this.log(`[intent-library] job ${job.job_id} failed: ${String(error)}`);
+      job.status = "failed";
+      job.error = { reason: "internal_error", detail: String(error) };
+      job.updated_at = this.clock.isoNow();
+      await this.jobs.save(job);
+    }
+  }
+
+  private failStep(
+    job: IntentLibraryJobRecord,
+    stepName: IntentLibraryJobStep["step"],
+    reason: IntentLibraryFailureReason,
+    detail: string,
+  ): void {
+    const step = job.steps.find((entry) => entry.step === stepName);
+    if (step !== undefined) {
+      step.status = "failed";
+      step.detail = detail;
+    }
+    job.status = "failed";
+    job.error = { reason, detail };
+    job.updated_at = this.clock.isoNow();
+  }
+
+  private async runChain(job: IntentLibraryJobRecord): Promise<void> {
+    const shopId = job.shop_id;
+
+    // --- T2: the Marketing Map (idempotent; unchanged inputs return stored) ---
+    const map = await this.mapPipeline.generate(shopId);
+    if (!map.ok) {
+      const reason: IntentLibraryFailureReason =
+        map.reason === "kb_missing"
+          ? "kb_missing"
+          : map.reason === "evidence_insufficient"
+            ? "map_evidence_insufficient"
+            : map.reason === "llm_unavailable"
+              ? "map_llm_unavailable"
+              : "map_llm_invalid_output";
+      this.failStep(job, "marketing_map", reason, map.detail);
+      await this.jobs.save(job);
+      return;
+    }
+    const mapStep = job.steps.find((entry) => entry.step === "marketing_map");
+    if (mapStep !== undefined) {
+      mapStep.status = "complete";
+      mapStep.detail = `map v${map.map.graph_version}${map.regenerated ? " regenerated" : " unchanged"}`;
+    }
+    job.updated_at = this.clock.isoNow();
+    await this.jobs.save(job);
+
+    // --- T3: scenario-targeted intent expansion ---
+    const kb = await this.readBrandKnowledge(shopId);
+    if (kb === null) {
+      this.failStep(job, "intent_expansion", "kb_missing", "no brand knowledge base for this shop");
+      await this.jobs.save(job);
+      return;
+    }
+    const inventory = await this.readProductInventory(shopId);
+    const inventoryPages = (inventory?.pages ?? []).map((page) => ({
+      url: page.url,
+      title: page.title,
+      classification: page.classification,
+      evidence: page.evidence,
+    }));
+
+    const existingRecords = await this.store.currentRecords(shopId);
+    const siteRoot = /^https?:\/\//.test(kb.source) ? kb.source : `https://${kb.source}`;
+    const brandName = readKbBrandName(kb.markdown, siteRoot);
+    const evidenceUrls = [
+      ...kbEvidenceRegistry({ kbMarkdown: kb.markdown, brandName, inventoryPages }),
+    ];
+    const outcome = await runLibraryExpansion(
+      {
+        graph: map.map,
+        brandId: map.map.personas[0]?.brand_id ?? map.map.scenarios[0]?.brand_id ?? "",
+        brandName,
+        country: "US",
+        language: "en",
+        evidenceUrls,
+        // Untitled pages contribute evidence by URL, never a title the
+        // product-title naming rule could trip over.
+        productTitles: inventoryPages.flatMap((page) => (page.title === null ? [] : [page.title])),
+        existing: existingRecords.map(summaryOfLibraryRecord),
+        generatedAt: this.clock.isoNow(),
+      },
+      { adapter: this.adapter, clock: this.clock, log: this.log },
+    );
+    if (!outcome.ok) {
+      this.failStep(job, "intent_expansion", outcome.reason, outcome.detail);
+      await this.jobs.save(job);
+      return;
+    }
+
+    const written = await this.mergeRecords(job, shopId, existingRecords, outcome.records);
+    const expansionStep = job.steps.find((entry) => entry.step === "intent_expansion");
+    if (expansionStep !== undefined) {
+      expansionStep.status = "complete";
+      expansionStep.detail = `${written} version(s) written — ${outcome.report.fresh_count} new, ${outcome.report.reused_count} reused, ${outcome.report.dropped.length} candidate(s) dropped`;
+    }
+    job.records_written = written;
+    job.updated_at = this.clock.isoNow();
+    await this.jobs.save(job);
+    // T4/T5 remain "planned" — the chain stops here and the job says so.
+  }
+
+  /**
+   * The regeneration merge: skip unchanged content, carry merchant edits
+   * forward, write everything else as a new version with an audit row.
+   * Returns the number of versions written.
+   */
+  private async mergeRecords(
+    job: IntentLibraryJobRecord,
+    shopId: string,
+    existingRecords: IntentLibraryRecordV3[],
+    generated: IntentLibraryRecordV3[],
+  ): Promise<number> {
+    const storedByIntent = new Map(existingRecords.map((record) => [record.intent_id, record]));
+    // A merchant edit (e.g. a rename) changes the material dedup matches
+    // on, so a regenerated draft can come back with a fresh id for an
+    // intent that already exists. Re-associate it by the fields a merchant
+    // PATCH cannot touch — only when the anchor is unambiguous.
+    const reassociated = reassociateEditedRecords(generated, existingRecords);
+    const idOf = (record: IntentLibraryRecordV3): string => reassociated.get(record) ?? record.intent_id;
+    let written = 0;
+    for (const record of generated) {
+      const intentId = idOf(record);
+      const stored = storedByIntent.get(intentId);
+      const merged =
+        stored?.merchant_edited === true
+          ? {
+              ...record,
+              intent_id: intentId,
+              // The stored row is the version base — a re-associated record
+              // arrives with dedup's fresh-id version, which would regress.
+              intent_version: stored.intent_version + 1,
+              intent_name: stored.intent_name,
+              pain_point: stored.pain_point,
+              prompts: stored.prompts,
+              recommended_content: stored.recommended_content,
+              merchant_edited: true,
+              review_status: "draft" as const,
+            }
+          : record;
+      // Unchanged content writes nothing: the stored version, its
+      // review_status and merchant_edited survive regeneration untouched.
+      if (stored !== undefined && libraryRecordContentKey(merged) === libraryRecordContentKey(stored)) {
+        continue;
+      }
+      await this.store.saveVersion(
+        shopId,
+        stored === undefined ? { ...merged, intent_id: intentId } : merged,
+        {
+          fromVersion: stored === undefined ? 0 : stored.intent_version,
+          changeSource: "regeneration",
+          patch: "{}",
+          createdAt: this.clock.isoNow(),
+        },
+      );
+      written += 1;
+    }
+    return written;
+  }
+}
+
+/**
+ * The fields a regeneration reproduces and a merchant PATCH cannot change:
+ * the graph anchors plus the content digests of the untouched surface. Two
+ * records match for re-association only when all of them agree — never a
+ * fuzzy maybe.
+ */
+function stableAnchor(record: IntentLibraryRecordV3): string {
+  return JSON.stringify([
+    record.scope,
+    record.brand_id,
+    record.country,
+    record.language,
+    record.persona_id,
+    record.scenario_id,
+    record.scenario_type,
+    record.buyer_stage,
+    record.intent_category,
+    [...record.evidence_urls].sort(),
+    [...record.demand.keywords].sort(),
+  ]);
+}
+
+/**
+ * Maps generated records that match NO stored id onto a stored
+ * merchant-edited record with the same stable anchor — the regeneration of
+ * an intent the merchant renamed. Ambiguous or absent matches map to
+ * nothing: the draft stays a fresh intent rather than guessing.
+ */
+export function reassociateEditedRecords(
+  generated: readonly IntentLibraryRecordV3[],
+  stored: readonly IntentLibraryRecordV3[],
+): Map<IntentLibraryRecordV3, string> {
+  const storedByIntent = new Map(stored.map((record) => [record.intent_id, record]));
+  const generatedIds = new Set(generated.map((record) => record.intent_id));
+  const unclaimedEdited = stored.filter(
+    (record) => record.merchant_edited && !generatedIds.has(record.intent_id),
+  );
+  const byAnchor = new Map<string, IntentLibraryRecordV3[]>();
+  for (const record of unclaimedEdited) {
+    const anchor = stableAnchor(record);
+    const bucket = byAnchor.get(anchor) ?? [];
+    bucket.push(record);
+    byAnchor.set(anchor, bucket);
+  }
+  const reassociated = new Map<IntentLibraryRecordV3, string>();
+  const claimed = new Set<string>();
+  for (const record of generated) {
+    if (storedByIntent.has(record.intent_id)) {
+      continue;
+    }
+    const candidates = byAnchor.get(stableAnchor(record));
+    if (candidates === undefined || candidates.length !== 1 || claimed.has(candidates[0]!.intent_id)) {
+      continue;
+    }
+    const match = candidates[0]!;
+    claimed.add(match.intent_id);
+    reassociated.set(record, match.intent_id);
+  }
+  return reassociated;
+}

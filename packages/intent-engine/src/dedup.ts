@@ -33,7 +33,7 @@
  * highest version per intent_id as current.
  */
 
-import type { IntentCategory, IntentRecord, Scope } from "@intentvisible/core-schema";
+import type { IntentRecord, Scope } from "@intentvisible/core-schema";
 
 import type { ValidatedDraft } from "./validate.js";
 import { slugify } from "./slug.js";
@@ -48,7 +48,12 @@ export interface ExistingIntentSummary {
   brand_id: string;
   country: string;
   language: string;
-  intent_category: IntentCategory;
+  /**
+   * The category vocabulary is deliberately `string`: v1 and v2 records
+   * dedup within their own category spellings (the category only feeds
+   * match keys), so both vocabularies share one clustering.
+   */
+  intent_category: string;
   topic?: string;
   intent_name: string;
   intent_version: number;
@@ -62,16 +67,36 @@ export interface ExistingIntentSummary {
   content_key?: string;
 }
 
-export interface IntentAssignment {
-  draft: ValidatedDraft;
+/**
+ * The minimal shape dedupDrafts keys on. Generic over the category string
+ * (v1 and v2 vocabularies both dedup) and over the draft's own fields —
+ * the assigned intent_id/version are attached to the draft unchanged.
+ * `content_key` is the canonical digest of the fields a regeneration can
+ * change: present on the draft when the caller owns the digest (the
+ * library flow digests v3-shaped content), otherwise computed from the
+ * v1 draft fields below.
+ */
+export interface DedupDraft {
+  scope: Scope;
+  brand_id: string;
+  country: string;
+  language: string;
+  intent_name: string;
+  topic?: string;
+  intent_category: string;
+  content_key?: string;
+}
+
+export interface IntentAssignment<D extends DedupDraft = ValidatedDraft> {
+  draft: D;
   intent_id: string;
   intent_version: number;
   /** true when the id reuses an existing library intent (rewording, not a new intent). */
   reused: boolean;
 }
 
-export interface DedupReport {
-  assigned: IntentAssignment[];
+export interface DedupReport<D extends DedupDraft = ValidatedDraft> {
+  assigned: IntentAssignment<D>[];
   /** Assignments that reused an existing library id. */
   reused: number;
   /** Assignments that minted a fresh id. */
@@ -98,19 +123,21 @@ export function summaryOf(record: IntentRecord): ExistingIntentSummary {
  * Canonical digest of the fields a regeneration can change, as a JSON array
  * in fixed order. Identity (scope, brand, market) and run bookkeeping
  * (generated_at) are excluded — equal keys mean "same intent, same content",
- * which is exactly what the change-only version bump turns on.
+ * which is exactly what the change-only version bump turns on. The field
+ * values are strung as-is, so a caller digesting non-string content (the
+ * library flow's structured prompts) gets its own stable key.
  */
-function contentKeyOf(fields: {
+export function contentKeyOf(fields: {
   intent_name: string;
   buyer_stage: string;
   intent_category: string;
   persona?: string;
   pain_point?: string;
-  prompts: readonly string[];
-  recommended_content?: string;
+  prompts: readonly unknown[];
+  recommended_content?: unknown;
   recommended_cta?: string;
-  sku_ids: readonly string[];
-  evidence_urls: readonly string[];
+  sku_ids: readonly unknown[];
+  evidence_urls: readonly unknown[];
   confidence?: string;
 }): string {
   return JSON.stringify([
@@ -164,7 +191,7 @@ interface PartitionMember {
   /** Content digest when known — drives the change-only version bump. */
   contentKey?: string;
   intentName: string;
-  intentCategory: IntentCategory;
+  intentCategory: string;
   intent_id: string;
   intent_version: number;
   reused: boolean;
@@ -175,14 +202,14 @@ function partitionKey(scope: Scope, brandId: string, country: string, language: 
 }
 
 /** Match keys: same category AND same topic, or same category AND same name. */
-function topicKeyOf(category: IntentCategory, topic: string | undefined): string | undefined {
+function topicKeyOf(category: string, topic: string | undefined): string | undefined {
   if (topic === undefined || topic === "") {
     return undefined;
   }
   return `${category}|topic:${slugify(topic)}`;
 }
 
-function nameKeyOf(category: IntentCategory, name: string): string {
+function nameKeyOf(category: string, name: string): string {
   return `${category}|name:${slugify(name)}`;
 }
 
@@ -206,11 +233,14 @@ export function freshIntentId(idMaterial: string, usedIds: ReadonlySet<string>):
  * Assigns stable intent ids to validated drafts, reusing existing library
  * ids for semantic duplicates (with a version bump) and minting fresh ids
  * otherwise. Input order is preserved; the result is deterministic.
+ * Generic over the draft: any type carrying the DedupDraft keys dedups —
+ * the v1 standalone drafts and the library flow's v3 expansion drafts
+ * share the one clustering.
  */
-export function dedupDrafts(
-  drafts: readonly ValidatedDraft[],
+export function dedupDrafts<D extends DedupDraft>(
+  drafts: readonly D[],
   existing: readonly ExistingIntentSummary[],
-): DedupReport {
+): DedupReport<D> {
   const partitions = new Map<string, PartitionMember[]>();
   for (const summary of existing) {
     const key = partitionKey(summary.scope, summary.brand_id, summary.country, summary.language);
@@ -234,7 +264,7 @@ export function dedupDrafts(
   const assignedVersions = new Map<string, number>(
     existing.map((summary) => [summary.intent_id, summary.intent_version]),
   );
-  const assigned: IntentAssignment[] = [];
+  const assigned: IntentAssignment<D>[] = [];
   let reusedCount = 0;
   let freshCount = 0;
 
@@ -243,7 +273,10 @@ export function dedupDrafts(
     const members = partitions.get(key) ?? [];
     const draftTopicKey = topicKeyOf(draft.intent_category, draft.topic);
     const draftNameKey = nameKeyOf(draft.intent_category, draft.intent_name);
-    const draftContentKey = contentKeyOf(draft);
+    // The v1 fallback digest reads only the fields a ValidatedDraft carries;
+    // drafts carrying their own content_key (the library flow) never hit it.
+    const draftContentKey =
+      draft.content_key ?? contentKeyOf(draft as unknown as Parameters<typeof contentKeyOf>[0]);
 
     // 1. Exact semantic key match — same category and topic OR name material.
     const exact = members.find(
@@ -285,7 +318,7 @@ export function dedupDrafts(
 
     usedIds.add(intentId);
     assignedVersions.set(intentId, version);
-    const assignment: IntentAssignment = { draft, intent_id: intentId, intent_version: version, reused };
+    const assignment: IntentAssignment<D> = { draft, intent_id: intentId, intent_version: version, reused };
     assigned.push(assignment);
 
     // Later drafts in this run dedup against this assignment too.
