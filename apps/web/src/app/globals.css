@@ -2396,6 +2396,28 @@ button.danger:disabled {
 }
 
 /* Bulk review bar: sticky action row above the grouped tables. */
+.report-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--iv-space-3);
+  margin-bottom: var(--iv-space-3);
+}
+
+.report-actions button {
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--iv-brand);
+  border-radius: 6px;
+  background: var(--iv-brand-soft);
+  color: var(--iv-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.report-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .bulk-review-bar {
   display: flex;
   align-items: center;

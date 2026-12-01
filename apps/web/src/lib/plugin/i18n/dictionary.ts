@@ -947,6 +947,8 @@ const en = {
     },
     review: { draft: "Draft", approved: "Approved", rejected: "Rejected", retired: "Retired" },
     merchantEdited: "edited",
+    regenerate: "Regenerate library",
+    regenerating: "Regenerating…",
     empty: {
       title: "No intent library yet.",
       body: "Generate your intent library from your Brand Knowledge base and product inventory: personas, scenarios, buyer-voice prompts, and measured demand — every record carries its evidence.",
@@ -2054,6 +2056,8 @@ export const zh: Dictionary = {
     },
     review: { draft: "草稿", approved: "已批准", rejected: "已驳回", retired: "已退役" },
     merchantEdited: "已编辑",
+    regenerate: "重新生成意图库",
+    regenerating: "重新生成中…",
     empty: {
       title: "还没有意图库。",
       body: "从你的品牌知识库和产品清单生成意图库：人群、场景、买家原声 prompts 和实测搜索需求——每条记录都携带证据。",

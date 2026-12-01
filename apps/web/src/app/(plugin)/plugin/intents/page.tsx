@@ -172,6 +172,21 @@ export default function BuyerIntentsPage() {
         <LibraryEmptyState job={job} starting={starting} error={startError} onStart={() => void startGeneration()} />
       ) : (
         <>
+          <div className="report-actions">
+            {/* Regeneration runs the same async chain as the empty state's
+                CTA — the pipeline preserves merchant-edited fields, so the
+                merchant's review and prompt edits survive (spec §2). */}
+            <button
+              type="button"
+              className="primary"
+              data-testid="library-regenerate"
+              disabled={starting || jobActive}
+              onClick={() => void startGeneration()}
+            >
+              {jobActive ? t.libraryReport.regenerating : t.libraryReport.regenerate}
+            </button>
+            {jobActive ? <p className="muted" data-testid="library-regenerate-progress">{t.libraryReport.empty.generating}</p> : null}
+          </div>
           <IntentLibraryFiltersBar facets={facets} filters={filters} onChange={setFilters} />
           <BulkReviewBar
             count={selected.size}
