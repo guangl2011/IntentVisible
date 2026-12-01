@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import Link from "next/link";
+
 import type { Dictionary } from "../../../../lib/plugin/i18n/dictionary";
 import type {
   MarketingMapGraphPayload,
@@ -186,7 +188,11 @@ function IntentRecords({ siteIntent, t, st }: { siteIntent: SiteIntentRunPayload
       <h3 className="mm-intent-records-head">{t.siteIntentRecordsTitle}</h3>
       {siteIntent.intents.map((record) => (
         <div key={record.intent_id} className="mm-intent-record" data-testid={`intent-matches-${record.intent_id}`}>
-          <div className="mm-intent-record-id mono">{record.intent_id}</div>
+          {/* One record, one URL (correction spec §4 T6): every intent card
+              links to the library detail page — the record's canonical URL. */}
+          <Link className="mm-intent-record-id mono" href={`/plugin/intents/${record.intent_id}`}>
+            {record.intent_id}
+          </Link>
           {record.status === "matched" && record.matches.length > 0 ? (
             <div className="mm-matches">
               <div className="mm-matches-head">{st.matchedPages}</div>

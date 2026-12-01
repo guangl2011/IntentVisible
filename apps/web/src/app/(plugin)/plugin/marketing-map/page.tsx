@@ -7,8 +7,9 @@ import { NotFoundError } from "@intentvisible/client";
 import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { BackLink } from "../components/back-link";
+import { DemoBanner } from "../components/demo-banner";
 import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
-import type { MarketingMapResponse, SiteIntentRunPayload } from "../../../../lib/plugin/types";
+import type { MarketingMapResponse, RunDataMode, SiteIntentRunPayload } from "../../../../lib/plugin/types";
 import { MarketingMapView } from "../components/marketing-map-view";
 import { usePluginPage } from "../use-plugin-page";
 
@@ -31,6 +32,7 @@ interface MapData {
   map: MarketingMapResponse | null;
   /** null = the API answered not_found — no match run yet. */
   siteIntent: SiteIntentRunPayload | null;
+  dataMode: RunDataMode;
 }
 
 function loadMapData(shopId: string): Promise<LoadResult<MapData>> {
@@ -47,12 +49,15 @@ function loadMapData(shopId: string): Promise<LoadResult<MapData>> {
           throw error;
         }),
       ]);
-      return { map: read.payload, siteIntent: matchRead === null ? null : matchRead.payload.run };
+      return { map: read.payload, siteIntent: matchRead === null ? null : matchRead.payload.run, dataMode: read.dataMode };
     } catch (error) {
       // The map read's typed 404 means "no map yet" — the empty state,
-      // not an error panel. Anything else surfaces.
+      // not an error panel. Anything else surfaces. The data mode comes
+      // from a real read, never a default guess: a live-mode shop with
+      // no map must not see a Demo-data banner.
       if (error instanceof NotFoundError) {
-        return { map: null, siteIntent: null };
+        const modeRead = await getPluginClient().intentLibrary(shopId);
+        return { map: null, siteIntent: null, dataMode: modeRead.dataMode };
       }
       throw error;
     }
@@ -105,6 +110,7 @@ export default function MarketingMapPage() {
   return (
     <>
       <BackLink href="/plugin/library" label={t.backTo.library} />
+      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
       <MarketingMapView
         loaded={result}
         generating={generating}

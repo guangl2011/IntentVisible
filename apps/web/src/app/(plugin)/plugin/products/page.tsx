@@ -7,23 +7,24 @@ import { NotFoundError } from "@intentvisible/client";
 import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
-import type { ProductInventoryPayload, SiteIntentRunPayload } from "../../../../lib/plugin/types";
-import { SKU_MAPPINGS } from "../../../../lib/plugin/demo-fixtures";
+import type {
+  IntentLibraryRecordPayload,
+  ProductInventoryPayload,
+  SiteIntentRunPayload,
+} from "../../../../lib/plugin/types";
 import { BackLink } from "../components/back-link";
-import { BlindSpotFooter, SimulatedLabel } from "../components/red-lines";
+import { DemoBanner } from "../components/demo-banner";
+import { BlindSpotFooter } from "../components/red-lines";
 import { ProductInventoryView } from "../components/products-inventory-view";
 import { usePluginPage } from "../use-plugin-page";
 
 /**
- * Products & SKUs (design v1.5 §2.3): the site-research product
- * landing-page inventory above (POST/GET /v1/plugin/products/inventory —
- * discovered, classified, provenance-labeled), and the SKU ↔ intent
- * many-to-many mapping below (Phase I simulated, labeled as such).
- *
- * The site-intent match run (POST/GET /v1/plugin/site-intent) supplies
- * the per-page "matched intents" indication: which Marketing Map search
- * intents each inventory page serves — matched with evidence, or
- * explicitly unmatched (an optimization gap, never a forced match).
+ * Products & SKUs (correction spec §4 T6): the site-research product
+ * landing-page inventory, and the intent ↔ page coverage section — the
+ * intent column comes from the site-intent run joined to the v3 library
+ * records (approved first), and unmatched intents render as coverage
+ * gaps. No SKU_MAPPINGS fixture rows anywhere: the mapping a live
+ * merchant sees is the match run's output, never demo data.
  */
 
 interface ProductsData {
@@ -31,14 +32,15 @@ interface ProductsData {
   inventory: ProductInventoryPayload | null;
   /** null = the API answered not_found — no match run yet. */
   siteIntent: SiteIntentRunPayload | null;
-  /** intent_id → intent name from the current Marketing Map, when it exists. */
-  intentNames: Record<string, string>;
+  /** The v3 library records — the intent column joins against these. */
+  library: IntentLibraryRecordPayload[];
+  dataMode: "llm_simulated" | "provider_measured";
 }
 
 function loadInventoryData(shopId: string): Promise<LoadResult<ProductsData>> {
   return loadPlugin(async () => {
     try {
-      const [read, matchRead, mapRead] = await Promise.all([
+      const [read, matchRead, libraryRead] = await Promise.all([
         getPluginClient().productInventory(shopId),
         // Typed 404s mean "not produced yet" — empty states, not errors.
         getPluginClient().siteIntent(shopId).catch((error: unknown) => {
@@ -47,26 +49,28 @@ function loadInventoryData(shopId: string): Promise<LoadResult<ProductsData>> {
           }
           throw error;
         }),
-        getPluginClient().marketingMap(shopId).catch((error: unknown) => {
-          if (error instanceof NotFoundError) {
-            return null;
-          }
-          throw error;
-        }),
+        getPluginClient()
+          .intentLibrary(shopId)
+          .catch((error: unknown) => {
+            if (error instanceof NotFoundError) {
+              return null;
+            }
+            throw error;
+          }),
       ]);
-      const intentNames: Record<string, string> = {};
-      // Current maps' intent topics are unmodeled (empty) until measured
-      // gap inputs exist — absent names are never invented; the match
-      // surfaces then fall back to the record's own intent id.
-      for (const topic of mapRead === null ? [] : (mapRead.payload.map.intent_topics ?? [])) {
-        intentNames[topic.intent_id] = topic.intent_name;
-      }
-      return { inventory: read.payload, siteIntent: matchRead === null ? null : matchRead.payload.run, intentNames };
+      return {
+        inventory: read.payload,
+        siteIntent: matchRead === null ? null : matchRead.payload.run,
+        library: libraryRead === null ? [] : libraryRead.payload.records,
+        dataMode: read.dataMode,
+      };
     } catch (error) {
       // The inventory read's typed 404 means "no run yet" — the conservative
-      // empty state, not an error panel. Anything else surfaces.
+      // empty state, not an error panel. Anything else surfaces. The data
+      // mode comes from a real read, never a default guess.
       if (error instanceof NotFoundError) {
-        return { inventory: null, siteIntent: null, intentNames: {} };
+        const modeRead = await getPluginClient().intentLibrary(shopId);
+        return { inventory: null, siteIntent: null, library: [], dataMode: modeRead.dataMode };
       }
       throw error;
     }
@@ -121,6 +125,7 @@ export default function ProductsPage() {
       <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.products.title}</h1>
       <p className="muted">{t.products.intro}</p>
+      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
 
       <ProductInventoryView
         loaded={result}
@@ -133,42 +138,6 @@ export default function ProductsPage() {
         t={t}
       />
 
-      <SimulatedLabel what={t.simLabels.skuMappings} />
-      <table className="table" data-testid="sku-mapping-table">
-        <thead>
-          <tr>
-            <th>{t.products.headers.sku}</th>
-            <th>{t.products.headers.product}</th>
-            <th>{t.products.headers.intent}</th>
-            <th>{t.products.headers.inventory}</th>
-            <th>{t.products.headers.eligible}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {SKU_MAPPINGS.map((mapping) => (
-            <tr key={mapping.sku}>
-              <td className="mono">{mapping.sku}</td>
-              <td>{mapping.product}</td>
-              <td>
-                {mapping.intentName} <span className="muted">({mapping.intentId})</span>
-              </td>
-              <td>
-                <span className={`badge ${mapping.inventoryState === "in stock" ? "badge-APPROVED" : "badge-PENDING_APPROVAL"}`}>
-                  {mapping.inventoryState === "in stock" ? t.products.inStock : t.products.lowStock}
-                </span>
-              </td>
-              <td>
-                {mapping.eligible ? (
-                  <span className="badge badge-APPROVED">{t.products.eligibleBadge}</span>
-                ) : (
-                  <span className="badge badge-DENIED">{t.products.excludedBadge}</span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="muted">{t.products.manyToManyNote}</p>
       <BlindSpotFooter items={t.blindSpots.products} />
     </>
   );

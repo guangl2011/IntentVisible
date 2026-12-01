@@ -9,6 +9,7 @@ import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin } from "../../../../lib/plugin/load";
 import { AttributionPanels } from "../components/attribution-panels";
 import { BackLink } from "../components/back-link";
+import { DemoBanner } from "../components/demo-banner";
 import { BlindSpotFooter } from "../components/red-lines";
 import { usePluginPage } from "../use-plugin-page";
 
@@ -32,6 +33,7 @@ export default function AttributionPage() {
       <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.attribution.title}</h1>
       <p className="muted">{t.attribution.intro}</p>
+      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
       {result?.ok ? <DataModeHeader dataMode={result.data.dataMode} /> : null}
       {binding === null || result === null ? (
         <LoadingPanel label={t.simLabels.loadingAttribution} />

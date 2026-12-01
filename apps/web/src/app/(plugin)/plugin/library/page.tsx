@@ -1,8 +1,14 @@
 "use client";
 
+import { useCallback } from "react";
 import Link from "next/link";
 
+import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
+import { loadPlugin } from "../../../../lib/plugin/load";
+import { ErrorPanel } from "../../../(dashboard)/components/panels";
+import { usePluginPage } from "../use-plugin-page";
+import { DemoBanner } from "../components/demo-banner";
 import { BlindSpotFooter } from "../components/red-lines";
 import { IconAudit, IconMap, IconPackage, IconSearch, IconSpark, IconYield } from "../components/icons";
 
@@ -18,6 +24,11 @@ import { IconAudit, IconMap, IconPackage, IconSearch, IconSpark, IconYield } fro
 
 export default function LibraryPage() {
   const t = useT();
+  // The Demo-data banner's data mode: one library read, only for the
+  // envelope. A failed read is an error surface, never a silent banner
+  // omission — the hub stays honest about what it could not load.
+  const loader = useCallback((shopId: string) => loadPlugin(() => getPluginClient().intentLibrary(shopId)), []);
+  const { result } = usePluginPage(loader);
   const cards: { href: string; icon: React.ReactNode; title: string; desc: string }[] = [
     { href: "/plugin/brand-knowledge", icon: <IconSearch />, title: t.library.cards.brandKnowledge.title, desc: t.library.cards.brandKnowledge.desc },
     { href: "/plugin/marketing-map", icon: <IconMap />, title: t.library.cards.marketingMap.title, desc: t.library.cards.marketingMap.desc },
@@ -31,6 +42,8 @@ export default function LibraryPage() {
     <>
       <h1>{t.library.title}</h1>
       <p className="muted">{t.library.intro}</p>
+      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
+      {result !== null && !result.ok ? <ErrorPanel message={result.error.message} /> : null}
       <div className="iv-module-grid">
         {cards.map((card) => (
           <Link key={card.href} href={card.href} className="iv-card iv-module-card iv-link-card">

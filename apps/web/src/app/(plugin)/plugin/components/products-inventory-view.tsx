@@ -1,9 +1,12 @@
 "use client";
 
+import Link from "next/link";
+
 import { ErrorPanel, LoadingPanel } from "../../../(dashboard)/components/panels";
 import type { Dictionary } from "../../../../lib/plugin/i18n/dictionary";
 import type { LoadResult } from "../../../../lib/plugin/load";
 import type {
+  IntentLibraryRecordPayload,
   ProductInventoryPayload,
   ProductInventoryPagePayload,
   SiteIntentRunPayload,
@@ -26,7 +29,8 @@ export interface ProductInventoryViewProps {
   loaded: LoadResult<{
     inventory: ProductInventoryPayload | null;
     siteIntent: SiteIntentRunPayload | null;
-    intentNames: Record<string, string>;
+    /** The v3 library records — the intent column joins against these (approved first). */
+    library: IntentLibraryRecordPayload[];
   }> | null;
   running: boolean;
   runError: string | null;
@@ -97,8 +101,10 @@ export function ProductInventoryView({
   const data = loaded?.ok ? loaded.data : null;
   const inventory = data?.inventory ?? null;
   const siteIntent = data?.siteIntent ?? null;
-  const intentNames = data?.intentNames ?? {};
+  const library = data?.library ?? [];
+  const recordsById = new Map(library.map((record) => [record.intent_id, record]));
   const inv = t.products.inventory;
+  const cov = t.products.intentCoverage;
   const st = t.siteIntent;
 
   if (loaded === null) {
@@ -199,11 +205,25 @@ export function ProductInventoryView({
                   {matched.length === 0 ? (
                     <span className="muted">—</span>
                   ) : (
-                    matched.map(({ intentId }) => (
-                      <span key={intentId} className="badge badge-neutral" data-testid={`page-matched-intent-${intentId}`}>
-                        {intentNames[intentId] ?? intentId}
-                      </span>
-                    ))
+                    matched
+                      .map(({ intentId }) => {
+                        const record = recordsById.get(intentId);
+                        // Every match-run intent joins to a library record by
+                        // construction; the id fallback keeps a missing one
+                        // visible instead of silently dropped.
+                        const name = record?.intent_name ?? intentId;
+                        const approved = record?.review_status === "approved";
+                        return (
+                          <Link key={intentId} href={`/plugin/intents/${intentId}`}>
+                            <span
+                              className={`badge ${approved ? "badge-APPROVED" : "badge-neutral"}`}
+                              data-testid={`page-matched-intent-${intentId}`}
+                            >
+                              {name}
+                            </span>
+                          </Link>
+                        );
+                      })
                   )}
                 </td>
               </tr>
@@ -212,18 +232,23 @@ export function ProductInventoryView({
         </tbody>
       </table>
       {siteIntent !== null && unmatched.length > 0 ? (
-        <div className="card" data-testid="unmatched-intents">
+        <div className="card" data-testid="coverage-gaps">
           <div className="intent-head">
-            <h3>{st.unmatchedTitle}</h3>
+            <h3>{cov.gapsTitle}</h3>
           </div>
-          <p className="muted">{st.unmatchedSummary(unmatched.length)}</p>
+          <p className="muted">{cov.gapsNote(unmatched.length)}</p>
           <ul>
-            {unmatched.map((record) => (
-              <li key={record.intent_id}>
-                {intentNames[record.intent_id] ?? record.intent_id}{" "}
-                <span className="badge badge-PENDING_APPROVAL">{st.unmatchedBadge}</span>
-              </li>
-            ))}
+            {[...unmatched].sort((a, b) => a.intent_id.localeCompare(b.intent_id)).map((record) => {
+              const libraryRecord = recordsById.get(record.intent_id);
+              return (
+                <li key={record.intent_id} data-testid={`coverage-gap-${record.intent_id}`}>
+                  <Link href={`/plugin/intents/${record.intent_id}`}>
+                    {libraryRecord?.intent_name ?? record.intent_id}
+                  </Link>{" "}
+                  <span className="badge badge-PENDING_APPROVAL">{cov.statusUnmatched}</span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}
