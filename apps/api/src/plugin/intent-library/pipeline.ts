@@ -1,10 +1,8 @@
 /**
- * The Intent Library pipeline (correction spec §4 T3): an async job
+ * The Intent Library pipeline (correction spec §4 T3–T5): an async job
  * running the chain T2 (Marketing Map, idempotent) → T3 (scenario-targeted
- * intent expansion) → T4 (demand enrichment + derived S/A/B priority).
- * T5 (buyer-voice prompt generation) stays in the job's step list as a
- * planned step the chain stops before — the job status reflects exactly
- * what ran.
+ * intent expansion) → T4 (demand enrichment + derived S/A/B priority) →
+ * T5 (buyer-voice prompt generation, engine-backed).
  *
  * Versioning contract: rows are insert-only. The engine's dedup assigns
  * ids and change-only versions against the stored library view; the merge
@@ -30,6 +28,7 @@ import {
   kbEvidenceRegistry,
   libraryRecordContentKey,
   runLibraryExpansion,
+  runLibraryPromptGeneration,
   summaryOfLibraryRecord,
   type LlmAdapter,
 } from "@intentvisible/intent-engine";
@@ -403,7 +402,11 @@ export class IntentLibraryPipeline {
     await this.runDemandEnrichmentStep(job, shopId, map.map);
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
-    // T5 remains "planned" — the chain stops here and the job says so.
+
+    // --- T5: buyer-voice prompt generation into the library records ---
+    await this.runPromptGenerationStep(job, shopId, map.map, inventoryPages, brandName);
+    job.updated_at = this.clock.isoNow();
+    await this.jobs.save(job);
   }
 
   /**
@@ -500,6 +503,59 @@ export class IntentLibraryPipeline {
   }
 
   /**
+   * T5 (correction spec §4): the buyer-voice LLM pass. Writes the fixed
+   * 5-prompt composition into each library record's prompts with the
+   * evidence-grounded required_proof — gotcha #1 (unbranded
+   * discovery/use-case), named head-to-head competitors, first-person
+   * voice and shop-wide text dedup are enforced by the engine pass.
+   * Every updated record becomes a new version with the change source
+   * `prompt_generation`; a typed LLM/validation failure fails the step and
+   * the job loudly — silent prompt sets are exactly what T5 removes.
+   */
+  private async runPromptGenerationStep(
+    job: IntentLibraryJobRecord,
+    shopId: string,
+    graph: MarketingGraph,
+    inventoryPages: { url: string; title: string | null }[],
+    brandName: string,
+  ): Promise<void> {
+    const step = job.steps.find((entry) => entry.step === "prompt_generation");
+    const records = await this.store.currentRecords(shopId);
+    const titlesByUrl = new Map(
+      inventoryPages.flatMap((page) => (page.title === null ? [] : [[page.url, page.title] as const])),
+    );
+    const outcome = await runLibraryPromptGeneration(
+      {
+        records,
+        graph,
+        brandName,
+        titlesByUrl,
+        generatedAt: this.clock.isoNow(),
+      },
+      { adapter: this.adapter, clock: this.clock, log: this.log },
+    );
+    if (!outcome.ok) {
+      this.failStep(job, "prompt_generation", outcome.reason, outcome.detail);
+      await this.jobs.save(job);
+      return;
+    }
+    let written = 0;
+    for (const record of outcome.records) {
+      await this.store.saveVersion(shopId, record, {
+        fromVersion: record.intent_version - 1,
+        changeSource: "prompt_generation",
+        patch: JSON.stringify({ generation_model: outcome.model }),
+        createdAt: this.clock.isoNow(),
+      });
+      written += 1;
+    }
+    if (step !== undefined) {
+      step.status = "complete";
+      step.detail = `buyer-voice prompts by ${outcome.model} — ${written} version(s) written, ${outcome.report.merchant_edited_skipped} merchant-edited record(s) untouched`;
+    }
+  }
+
+  /**
    * The regeneration merge: skip unchanged content, carry merchant edits
    * forward, write everything else as a new version with an audit row.
    * Returns the number of versions written.
@@ -511,6 +567,17 @@ export class IntentLibraryPipeline {
     generated: IntentLibraryRecordV3[],
   ): Promise<number> {
     const storedByIntent = new Map(existingRecords.map((record) => [record.intent_id, record]));
+    // Change detection covers the T3/T4-owned surface only: prompts and the
+    // required proof are T5-owned (the buyer-voice pass rewrites them every
+    // job), so their presence in a stored record must never read as a
+    // regeneration change — otherwise every rerun would clobber the
+    // generated prompts with the expansion draft's stale ones.
+    const regenerationKey = (record: IntentLibraryRecordV3): string =>
+      libraryRecordContentKey({
+        ...record,
+        prompts: [],
+        recommended_content: { ...record.recommended_content, required_proof: "" },
+      });
     // A merchant edit (e.g. a rename) changes the material dedup matches
     // on, so a regenerated draft can come back with a fresh id for an
     // intent that already exists. Re-associate it by the fields a merchant
@@ -539,7 +606,7 @@ export class IntentLibraryPipeline {
           : record;
       // Unchanged content writes nothing: the stored version, its
       // review_status and merchant_edited survive regeneration untouched.
-      if (stored !== undefined && libraryRecordContentKey(merged) === libraryRecordContentKey(stored)) {
+      if (stored !== undefined && regenerationKey(merged) === regenerationKey(stored)) {
         continue;
       }
       await this.store.saveVersion(

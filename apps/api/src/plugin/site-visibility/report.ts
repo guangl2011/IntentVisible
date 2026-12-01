@@ -19,7 +19,7 @@ import {
   sentimentIndex,
   visibilityPct,
 } from "./scoring.js";
-import type { VisibilityPrompt, VisibilityRun } from "./types.js";
+import type { VisibilityPrompt, VisibilityPromptSet, VisibilityRun } from "./types.js";
 
 const STAGE_LABELS: Record<string, string> = {
   category_discovery: "Category Discovery",
@@ -38,7 +38,7 @@ function mdEscapeCell(text: string): string {
 
 export interface ReportInput {
   run: VisibilityRun;
-  promptSet: { prompts: VisibilityPrompt[] };
+  promptSet: VisibilityPromptSet;
   brand: string;
   brandDomain: string | null;
   competitors: string[];
@@ -231,7 +231,7 @@ export function buildSiteVisibilityReport(input: ReportInput, context: ReportCon
     `# Site Visibility Report — ${brand}`,
     "",
     `- **Shop:** ${context.shopId}`,
-    `- **Prompt set:** ${run.promptSetId} v${run.promptSetVersion} (${promptSet.prompts.length} prompts, provenance generated_from_kb)`,
+    `- **Prompt set:** ${run.promptSetId} v${run.promptSetVersion} (${promptSet.prompts.length} prompts, provenance ${promptSet.provenance}${promptSet.generationModel === null ? "" : ` by ${promptSet.generationModel}`}${promptSet.sourceScope === null ? "" : `, ${promptSet.sourceScope}`})`,
     `- **Run:** ${run.id} v${run.version}`,
     "",
   ];

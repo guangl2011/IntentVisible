@@ -34,6 +34,8 @@ import { TregDataForSeoClient, TregAiSearchClient } from "@intentvisible/plugin-
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
 import { MarketingMapPipeline } from "./plugin/marketing-map/pipeline.js";
 import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
+import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
+import { libraryPromptReader } from "./plugin/intent-library/prompt-source.js";
 import { recordedAdapter } from "./plugin/marketing-map/recorded-fixture.js";
 import {
   VisibilityPromptsPipeline,
@@ -354,6 +356,9 @@ async function main(): Promise<void> {
             shops: new DrizzlePluginReadStore(pluginDb),
             promptsPipeline: new VisibilityPromptsPipeline({
               promptSetStore: visibilityPromptSetStore,
+              // T5: prompts are read from the shop's Intent Library —
+              // approved intents only, or all with the flagged fallback.
+              readLibraryPrompts: libraryPromptReader(new DrizzleIntentLibraryStore(pluginDb)),
               readMarketingMap: (shopId) => marketingMapStore.current(shopId),
               clock,
             }),

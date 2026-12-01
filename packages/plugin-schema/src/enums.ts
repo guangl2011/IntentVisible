@@ -56,13 +56,15 @@ export const BRAND_KNOWLEDGE_PROVENANCES = ["generated_from_site", "user_uploade
 export const MARKETING_MAP_PROVENANCES = ["generated_from_kb", "llm_generated"] as const;
 
 /**
- * Provenance vocabularies for the site-visibility surface. Prompt sets are
- * always derived deterministically from the shop's Marketing Map (which is
- * itself derived from the KB); monitoring results are provider-measured
- * through treg.to — an engine without data records `no_data`, never a
- * filled-in value.
+ * Provenance vocabularies for the site-visibility surface. Since the
+ * Intent Library's T5 pass, prompt sets are projections of library records
+ * whose prompts the LLM produced — `llm_generated` (the model id lives on
+ * each record's generation_model); `generated_from_kb` is the pre-T5
+ * deterministic derivation kept for stored legacy sets. Monitoring results
+ * are provider-measured through treg.to — an engine without data records
+ * `no_data`, never a filled-in value.
  */
-export const VISIBILITY_PROMPT_PROVENANCES = ["generated_from_kb"] as const;
+export const VISIBILITY_PROMPT_PROVENANCES = ["generated_from_kb", "llm_generated"] as const;
 export const VISIBILITY_RUN_PROVENANCES = ["treg_measured"] as const;
 
 /**

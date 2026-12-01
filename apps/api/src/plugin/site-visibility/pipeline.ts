@@ -1,7 +1,8 @@
 /**
- * The site-visibility pipelines (task todo_tYZCGQRd): prompt-set generation
- * (synchronous, deterministic, idempotent — the Marketing Map pattern) and
- * the monitoring runner (async job — the analyze/Brand Knowledge pattern:
+ * The site-visibility pipelines (task todo_tYZCGQRd): the prompt-set
+ * projection (synchronous, idempotent — a read-only projection of the
+ * shop's Intent Library records, correction spec §4 T5) and the
+ * monitoring runner (async job — the analyze/Brand Knowledge pattern:
  * 202 with a job id, InProcessQueue, terminal statuses, typed failures).
  *
  * The runner never fabricates: an engine the treg catalog does not serve is
@@ -25,13 +26,17 @@ import type { Clock } from "@intentvisible/url-extractor";
 import type { AnalyzeQueue } from "../../queue.js";
 
 import { parseSample } from "./parse.js";
-import { generatePrompts } from "./generate.js";
+import { projectPromptsFromLibrary, type ProjectionContext } from "./library-projection.js";
+import type {
+  LibraryPromptReader,
+} from "./types.js";
 import type {
   VisibilityPromptSetStore,
   VisibilityRunStore,
 } from "./store.js";
 import type {
   EngineSupport,
+  LibraryPromptProjection,
   RunAttempt,
   VisibilityPrompt,
   VisibilityPromptSet,
@@ -48,19 +53,27 @@ export type TregAiSearch = {
   ask(engine: AiSearchEngine, request: { prompt: string }): Promise<AiSearchAnswer>;
 };
 
-export const VISIBILITY_PROMPT_PROVENANCE = "generated_from_kb" as const;
 export const VISIBILITY_RUN_PROVENANCE = "treg_measured" as const;
 
 export interface VisibilityPromptsPipelineDeps {
   promptSetStore: VisibilityPromptSetStore;
-  readMarketingMap: MarketingMapReader;
+  /**
+   * The Intent Library read (correction spec §4 T5) — the only prompt
+   * source. site-visibility no longer generates prompts of its own.
+   */
+  readLibraryPrompts: LibraryPromptReader;
+  /**
+   * Optional Marketing Map read — used only for scenario-context labels
+   * and competitor names on the projected prompts, never for generation.
+   */
+  readMarketingMap?: MarketingMapReader;
   clock: Clock;
   log?: (event: string) => void;
 }
 
 export type VisibilityPromptsOutcome =
   | { ok: true; set: VisibilityPromptSet; generated: boolean }
-  | { ok: false; reason: "map_missing" | "intents_empty" | "intent_unknown"; detail: string };
+  | { ok: false; reason: "intents_empty" | "intent_unknown"; detail: string };
 
 /** The material content of a prompt set — two equal keys make generation idempotent. */
 export function promptSetContentKey(prompts: readonly VisibilityPrompt[], language: string): string {
@@ -69,13 +82,15 @@ export function promptSetContentKey(prompts: readonly VisibilityPrompt[], langua
 
 export class VisibilityPromptsPipeline {
   private readonly promptSetStore: VisibilityPromptSetStore;
-  private readonly readMarketingMap: MarketingMapReader;
+  private readonly readLibraryPrompts: LibraryPromptReader;
+  private readonly readMarketingMap: MarketingMapReader | null;
   private readonly clock: Clock;
   private readonly log: (event: string) => void;
 
   constructor(deps: VisibilityPromptsPipelineDeps) {
     this.promptSetStore = deps.promptSetStore;
-    this.readMarketingMap = deps.readMarketingMap;
+    this.readLibraryPrompts = deps.readLibraryPrompts;
+    this.readMarketingMap = deps.readMarketingMap ?? null;
     this.clock = deps.clock;
     this.log = deps.log ?? ((_event: string) => {});
   }
@@ -85,9 +100,10 @@ export class VisibilityPromptsPipeline {
   }
 
   /**
-   * Generates (or idempotently returns) the shop's prompt set. Deterministic
-   * derivation over the map: the same map + brand + competitors + language
-   * returns the stored set untouched — no new version, no new row.
+   * Projects (or idempotently returns) the shop's prompt set from the
+   * Intent Library. The set version keys off the library version (the
+   * max projected intent_version); the same projected content returns
+   * the stored set untouched — no new version, no new row.
    */
   async generate(input: {
     shopId: string;
@@ -96,55 +112,55 @@ export class VisibilityPromptsPipeline {
     language: string;
     intentIds?: string[];
   }): Promise<VisibilityPromptsOutcome> {
-    const mapEntry = await this.readMarketingMap(input.shopId);
-    if (mapEntry === null) {
+    const projection: LibraryPromptProjection | null = await this.readLibraryPrompts(input.shopId);
+    if (projection === null) {
       return {
         ok: false,
-        reason: "map_missing",
-        detail: "no marketing map for this shop yet — generate one from the brand knowledge base first",
-      };
-    }
-    if (mapEntry.map.kind === "legacy") {
-      // A stored pre-T2 map: never templated from — regeneration is the repair.
-      return {
-        ok: false,
-        reason: "map_missing",
+        reason: "intents_empty",
         detail:
-          "the stored marketing map is in the retired format — regenerate it from the brand knowledge base first",
+          "no intent library records for this shop yet — run the buyer-intent generation job first",
       };
     }
-
-    const derived = generatePrompts({
-      graph: mapEntry.map.graph,
+    const mapEntry = this.readMarketingMap === null ? null : await this.readMarketingMap(input.shopId);
+    const graph = mapEntry !== null && mapEntry.map.kind === "core" ? mapEntry.map.graph : null;
+    const projected = projectPromptsFromLibrary(projection, {
       brand: input.brand,
       competitors: input.competitors,
       language: input.language,
       ...(input.intentIds !== undefined ? { intentIds: input.intentIds } : {}),
-    });
-    if (!derived.ok) {
-      return derived;
+      graph,
+    } satisfies ProjectionContext);
+    if (!projected.ok) {
+      return projected;
     }
 
     const currentEntry = await this.promptSetStore.current(input.shopId);
-    const derivedKey = promptSetContentKey(derived.prompts, input.language);
-    if (currentEntry !== null && promptSetContentKey(currentEntry.prompts, currentEntry.language) === derivedKey) {
+    const projectedKey = promptSetContentKey(projected.prompts, input.language);
+    if (
+      currentEntry !== null &&
+      promptSetContentKey(currentEntry.prompts, currentEntry.language) === projectedKey
+    ) {
       return { ok: true, set: currentEntry, generated: false };
     }
 
     const set: VisibilityPromptSet = {
       id: `vps_${randomUUID()}`,
       shopId: input.shopId,
-      version: await this.promptSetStore.nextVersion(input.shopId),
-      provenance: VISIBILITY_PROMPT_PROVENANCE,
-      mapId: mapEntry.id,
-      mapVersion: mapEntry.version,
+      // Versioning keys off the library version — the set is a projection
+      // of the library, so it never carries an independent counter.
+      version: projection.libraryVersion,
+      provenance: projected.provenance,
+      mapId: mapEntry?.id ?? "",
+      mapVersion: mapEntry?.version ?? 0,
       language: input.language,
-      prompts: derived.prompts,
+      prompts: projected.prompts,
+      generationModel: projected.generationModel,
+      sourceScope: projected.sourceScope,
       createdAt: this.clock.isoNow(),
     };
     await this.promptSetStore.save(set);
     this.log(
-      `visibility prompt set generated for ${input.shopId}: version ${set.version}, ${set.prompts.length} prompts from map ${set.mapId} v${set.mapVersion}`,
+      `visibility prompt set projected from the intent library for ${input.shopId}: version ${set.version}, ${set.prompts.length} prompts (${projected.sourceScope}), provenance ${projected.provenance}${projected.generationModel === null ? "" : ` by ${projected.generationModel}`}`,
     );
     return { ok: true, set, generated: true };
   }

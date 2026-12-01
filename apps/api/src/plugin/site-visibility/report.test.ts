@@ -110,11 +110,10 @@ async function goldenRun(): Promise<{ run: VisibilityRun; promptSetId: string }>
 }
 
 function renderGolden(input: { run: VisibilityRun; promptSetId: string }): string {
-  const promptSet = testPromptSet();
   return buildSiteVisibilityReport(
     {
       run: input.run,
-      promptSet: { prompts: promptSet.prompts },
+      promptSet: testPromptSet(),
       brand: BRAND,
       brandDomain: "voltway.com",
       competitors: COMPETITORS,

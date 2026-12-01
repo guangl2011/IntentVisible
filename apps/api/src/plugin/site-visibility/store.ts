@@ -6,7 +6,7 @@
  * read by the pipeline layer.
  */
 
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 
 import {
   type PluginDb,
@@ -42,22 +42,15 @@ export class DrizzleVisibilityPromptSetStore implements VisibilityPromptSetStore
       .select()
       .from(visibilityPromptSets)
       .where(eq(visibilityPromptSets.shopId, shopId))
-      .orderBy(desc(visibilityPromptSets.version))
+      // The set version keys off the library version, so a same-version
+      // re-projection replaces the row in place — the recency tie-break
+      // makes the latest save win.
+      .orderBy(desc(visibilityPromptSets.version), desc(visibilityPromptSets.createdAt))
       .limit(1);
     if (!row) {
       return null;
     }
-    return {
-      id: row.id,
-      shopId: row.shopId,
-      version: row.version,
-      provenance: row.provenance as VisibilityPromptProvenance,
-      mapId: row.mapId,
-      mapVersion: row.mapVersion,
-      language: row.language,
-      prompts: (JSON.parse(row.payload) as { prompts: VisibilityPrompt[] }).prompts,
-      createdAt: row.createdAt,
-    };
+    return this.rowToSet(row);
   }
 
   async get(id: string): Promise<VisibilityPromptSet | null> {
@@ -69,6 +62,30 @@ export class DrizzleVisibilityPromptSetStore implements VisibilityPromptSetStore
     if (!row) {
       return null;
     }
+    return this.rowToSet(row);
+  }
+
+  /**
+   * Legacy rows (pre-T5) predate the T5 fields in the payload — they read
+   * back as null, which is the truthful label for a set projected by the
+   * old deterministic path.
+   */
+  private rowToSet(row: {
+    id: string;
+    shopId: string;
+    version: number;
+    provenance: string;
+    mapId: string;
+    mapVersion: number;
+    language: string;
+    payload: string;
+    createdAt: string;
+  }): VisibilityPromptSet {
+    const payload = JSON.parse(row.payload) as {
+      prompts: VisibilityPrompt[];
+      generationModel?: string | null;
+      sourceScope?: "approved_only" | "all_fallback" | null;
+    };
     return {
       id: row.id,
       shopId: row.shopId,
@@ -77,7 +94,9 @@ export class DrizzleVisibilityPromptSetStore implements VisibilityPromptSetStore
       mapId: row.mapId,
       mapVersion: row.mapVersion,
       language: row.language,
-      prompts: (JSON.parse(row.payload) as { prompts: VisibilityPrompt[] }).prompts,
+      prompts: payload.prompts,
+      generationModel: payload.generationModel ?? null,
+      sourceScope: payload.sourceScope ?? null,
       createdAt: row.createdAt,
     };
   }
@@ -88,17 +107,38 @@ export class DrizzleVisibilityPromptSetStore implements VisibilityPromptSetStore
   }
 
   async save(entry: VisibilityPromptSet): Promise<void> {
-    await this.db.insert(visibilityPromptSets).values({
-      id: entry.id,
-      shopId: entry.shopId,
-      version: entry.version,
-      provenance: entry.provenance,
-      mapId: entry.mapId,
-      mapVersion: entry.mapVersion,
-      language: entry.language,
-      payload: JSON.stringify({ prompts: entry.prompts }),
-      createdAt: entry.createdAt,
-    });
+    // The set version keys off the library version: a same-version
+    // re-projection replaces the existing row (fresh id) instead of
+    // colliding with the (shopId, version) unique index.
+    await this.db
+      .insert(visibilityPromptSets)
+      .values({
+        id: entry.id,
+        shopId: entry.shopId,
+        version: entry.version,
+        provenance: entry.provenance,
+        mapId: entry.mapId,
+        mapVersion: entry.mapVersion,
+        language: entry.language,
+        payload: JSON.stringify({
+          prompts: entry.prompts,
+          generationModel: entry.generationModel,
+          sourceScope: entry.sourceScope,
+        }),
+        createdAt: entry.createdAt,
+      })
+      .onConflictDoUpdate({
+        target: [visibilityPromptSets.shopId, visibilityPromptSets.version],
+        set: {
+          id: sql`excluded.id`,
+          provenance: sql`excluded.provenance`,
+          mapId: sql`excluded.map_id`,
+          mapVersion: sql`excluded.map_version`,
+          language: sql`excluded.language`,
+          payload: sql`excluded.payload`,
+          createdAt: sql`excluded.created_at`,
+        },
+      });
   }
 }
 
