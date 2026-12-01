@@ -95,8 +95,10 @@ function firstIssue(error: z.ZodError): string {
   return `${path === "" ? "body" : path}: ${issue.message}`;
 }
 
-function generateReasonToCode(reason: "map_missing" | "intents_empty" | "intent_unknown"): number {
-  return reason === "map_missing" ? 409 : 400;
+function generateReasonToCode(reason: "intents_empty" | "intent_unknown"): number {
+  // An empty library is a readiness conflict (run the buyer-intent job
+  // first); unknown intent ids are a bad request.
+  return reason === "intents_empty" ? 409 : 400;
 }
 
 /**
@@ -127,6 +129,8 @@ export function registerVisibilityRoutes(app: FastifyInstance, deps: VisibilityD
       shop_id: shop.shopId,
       generated: outcome.generated,
       provenance: outcome.set.provenance,
+      source_scope: outcome.set.sourceScope,
+      generation_model: outcome.set.generationModel,
       prompt_set: outcome.set,
     });
   });

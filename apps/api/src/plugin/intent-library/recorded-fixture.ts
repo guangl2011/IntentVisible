@@ -419,6 +419,32 @@ export function recordedExpansionResponses(): string[] {
   );
 }
 
+/**
+ * The recorded buyer-voice prompt-set response (correction spec §4 T5):
+ * a deterministic derivation from the intent name the user prompt carries
+ * — recorded-fixture semantics (no network, replay-stable), with the
+ * per-intent variation the shop-wide text dedup requires. The five-prompt
+ * composition obeys the validators: unbranded top-of-funnel, a
+ * Solix-vs-RivalOne head-to-head, first-person voice, and the explicit
+ * absence marker for the required proof (the recorded records carry no
+ * landing-page product names to anchor a citation to).
+ */
+export function recordedPromptSetResponse(userPrompt: string): string {
+  const intentName = /INTENT: "([^"]+)"/.exec(userPrompt)?.[1] ?? "this purchase";
+  const topic = intentName.replace(/[?!.]/g, "").trim();
+  const proofTopic = topic.length > 60 ? `${topic.slice(0, 60).trim()}…` : topic;
+  return JSON.stringify({
+    prompts: [
+      { funnel_stage: "category_discovery", text: `I'm new to ${topic} — what should I look for before I pick anything?` },
+      { funnel_stage: "use_case_scenario", text: `How do I handle ${topic} without overspending on features I'll never use?` },
+      { funnel_stage: "use_case_scenario", text: `My situation keeps running into ${topic} — what setup would actually work for me?` },
+      { funnel_stage: "head_to_head_comparison", text: `Solix vs RivalOne for ${topic} — which should I pick and why?` },
+      { funnel_stage: "trust_support_purchase_validation", text: `Is Solix reliable before I buy for ${topic} — any warranty or support complaints I should know about?` },
+    ],
+    required_proof: `no on-page proof found — create: a ${proofTopic} proof page`,
+  });
+}
+
 export const RECORDED_EXPANSION_INTENT_COUNT: number =
   rvDailyPain.length +
   rvAcuteTrigger.length +
@@ -432,14 +458,16 @@ export const RECORDED_EXPANSION_INTENT_COUNT: number =
 
 /**
  * The replay adapter for the whole live chain: Stage A modeling (the
- * recorded entity + personas responses in pass order) plus one recorded
- * expansion response per scenario call, cycling forever so repeated
- * generates and re-runs replay deterministically.
+ * recorded entity + personas responses in pass order), one recorded
+ * expansion response per scenario call, and the recorded buyer-voice
+ * prompt-set response for each T5 call (dispatched by system prompt,
+ * derived from the intent the user prompt carries) — cycling forever so
+ * repeated generates and re-runs replay deterministically.
  */
 export function recordedLibraryAdapter(): LlmAdapter {
   const expansions = recordedExpansionResponses();
-  // The map adapter cycles entity → personas forever; expansion responses
-  // are slotted between passes by system-prompt dispatch.
+  // The map adapter cycles entity → personas forever; expansion and
+  // prompt-generation responses are slotted in by system-prompt dispatch.
   const map = mapAdapter();
   let expansionCall = 0;
   return {
@@ -451,6 +479,9 @@ export function recordedLibraryAdapter(): LlmAdapter {
           throw new LlmError("unreachable", "no recorded expansion responses", false);
         }
         return { text, model: RECORDED_MODEL };
+      }
+      if (request.system.includes("buyer-voice prompt writer")) {
+        return { text: recordedPromptSetResponse(request.user), model: RECORDED_MODEL };
       }
       return map.complete(request);
     },

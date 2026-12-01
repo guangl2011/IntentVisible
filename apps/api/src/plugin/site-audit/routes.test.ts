@@ -94,6 +94,7 @@ async function makeLoopApp(): Promise<{
   registerSiteAuditRoutes(app, makeDeps(promptSetStore, runStore));
   const promptsPipeline = new VisibilityPromptsPipeline({
     promptSetStore,
+    readLibraryPrompts: async () => null,
     readMarketingMap: async (shopId) =>
       shopId === SHOP ? { id: "mm_demo", version: 1, map: { kind: "core" as const, graph: testGraph() } } : null,
     clock: testClock,

@@ -13,6 +13,7 @@ import type { FastifyInstance } from "fastify";
 
 import { registerVisibilityRoutes, type VisibilityDeps } from "./routes.js";
 import { VisibilityPromptsPipeline, VisibilityRunPipeline } from "./pipeline.js";
+import type { IntentLibraryRecordV3 } from "@intentvisible/core-schema";
 import {
   BRAND,
   COMPETITORS,
@@ -23,6 +24,7 @@ import {
   TestQueue,
   testClock,
   testGraph,
+  testLibraryRecords,
   testPromptSet,
 } from "./fixtures.js";
 import type { PluginReadStore } from "../store.js";
@@ -41,7 +43,10 @@ const shops = {
   },
 } satisfies Pick<PluginReadStore, "getShop">;
 
-async function makeApp(treg: FakeTreg): Promise<{
+async function makeApp(
+  treg: FakeTreg,
+  libraryRecords: IntentLibraryRecordV3[] = [],
+): Promise<{
   app: FastifyInstance;
   promptSetStore: MemoryPromptSetStore;
   runStore: MemoryRunStore;
@@ -49,9 +54,9 @@ async function makeApp(treg: FakeTreg): Promise<{
 }> {
   const app = Fastify();
   const promptSetStore = new MemoryPromptSetStore();
-  // T2 state: prompt-set generation fails typed until T5, so the recorded
-  // static set is seeded — the run/report loop exercises the read and
-  // monitoring surfaces over it.
+  // The prompt-set loop below exercises monitoring and reports over the
+  // recorded stored set; generation itself is covered against the library
+  // projection in its own tests.
   await promptSetStore.save(testPromptSet());
   const runStore = new MemoryRunStore();
   const queue = new TestQueue();
@@ -59,6 +64,16 @@ async function makeApp(treg: FakeTreg): Promise<{
     shops,
     promptsPipeline: new VisibilityPromptsPipeline({
       promptSetStore,
+      readLibraryPrompts: async (shopId) =>
+        shopId === SHOP && libraryRecords.length > 0
+          ? {
+              records: libraryRecords,
+              scope: libraryRecords.every((record) => record.review_status === "approved")
+                ? ("approved_only" as const)
+                : ("all_fallback" as const),
+              libraryVersion: Math.max(...libraryRecords.map((record) => record.intent_version)),
+            }
+          : null,
       readMarketingMap: async (shopId) =>
         shopId === SHOP
           ? { id: "mm_demo", version: 1, map: { kind: "core" as const, graph: testGraph() } }
@@ -125,15 +140,16 @@ describe("site-visibility routes", () => {
     expect(empty.statusCode).toBe(404);
     expect(empty.json().error.reason).toBe("not_found");
 
-    // Generate → typed failure: the PSI map's intent topics are not
-    // scenario-bound, so prompt generation fails until the intent library
-    // generation (T5). The recorded set seeded above backs the loop.
+    // Generate with an empty library → typed readiness conflict: prompts
+    // are read from the Intent Library (T5), so nothing can be projected
+    // before the buyer-intent generation job has run. The recorded set
+    // seeded above backs the loop.
     const generate = await app.inject({
       method: "POST",
       url: "/v1/plugin/visibility/prompts/generate",
       payload: { shop_id: SHOP, brand: BRAND, competitors: COMPETITORS, language: "en" },
     });
-    expect(generate.statusCode).toBe(400);
+    expect(generate.statusCode).toBe(409);
     expect(generate.json()).toMatchObject({ error: { reason: "intents_empty" } });
 
     // Start a monitoring run → 202 async job, status queued.
@@ -187,6 +203,76 @@ describe("site-visibility routes", () => {
     expect(report.headers["content-type"]).toContain("text/markdown");
     expect(report.body).toContain("# Site Visibility Report — VoltWay");
     expect(report.body).toContain("Data mode:** treg_measured");
+    await app.close();
+  });
+
+  it("projects the prompt set from the library: llm_generated, idempotent, library-keyed version", async () => {
+    const { app } = await makeApp(new FakeTreg(), testLibraryRecords());
+    const generate = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/visibility/prompts/generate",
+      payload: { shop_id: SHOP, brand: BRAND, competitors: COMPETITORS, language: "en" },
+    });
+    expect(generate.statusCode).toBe(200);
+    const body = generate.json();
+    expect(body.generated).toBe(true);
+    expect(body.provenance).toBe("llm_generated");
+    expect(body.generation_model).toBe("gemini-2.5-pro");
+    expect(body.source_scope).toBe("approved_only");
+    expect(body.prompt_set.version).toBe(1); // the library version
+    expect(body.prompt_set.prompts).toHaveLength(10);
+    const byIntent = new Map<string, number>();
+    for (const prompt of body.prompt_set.prompts) {
+      byIntent.set(prompt.intent_id, (byIntent.get(prompt.intent_id) ?? 0) + 1);
+    }
+    expect([...byIntent.values()]).toEqual([5, 5]);
+
+    // The same library content projects to the stored set — no new version.
+    const again = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/visibility/prompts/generate",
+      payload: { shop_id: SHOP, brand: BRAND, competitors: COMPETITORS, language: "en" },
+    });
+    expect(again.statusCode).toBe(200);
+    expect(again.json().generated).toBe(false);
+    expect(again.json().prompt_set.id).toBe(body.prompt_set.id);
+    await app.close();
+  });
+
+  it("falls back to all intents with a flagged scope when none are approved", async () => {
+    const records = testLibraryRecords().map((record) => ({
+      ...record,
+      review_status: "draft" as const,
+      intent_version: 3,
+    }));
+    const { app } = await makeApp(new FakeTreg(), records);
+    const generate = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/visibility/prompts/generate",
+      payload: { shop_id: SHOP, brand: BRAND, competitors: COMPETITORS, language: "en" },
+    });
+    expect(generate.statusCode).toBe(200);
+    expect(generate.json().source_scope).toBe("all_fallback");
+    // The set version keys off the library version (max intent_version).
+    expect(generate.json().prompt_set.version).toBe(3);
+    await app.close();
+  });
+
+  it("rejects a generate request naming only unknown intents with a typed 400", async () => {
+    const { app } = await makeApp(new FakeTreg(), testLibraryRecords());
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/visibility/prompts/generate",
+      payload: {
+        shop_id: SHOP,
+        brand: BRAND,
+        competitors: COMPETITORS,
+        language: "en",
+        intent_ids: ["intent_ghost"],
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { reason: "intent_unknown" } });
     await app.close();
   });
 

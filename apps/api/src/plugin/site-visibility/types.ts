@@ -11,7 +11,11 @@
  * an absent measurement is never written as a zero.
  */
 
-import type { VisibilityPromptProvenance, VisibilityRunProvenance } from "@intentvisible/plugin-schema";
+import type {
+  VisibilityPromptProvenance,
+  VisibilityRunProvenance,
+} from "@intentvisible/plugin-schema";
+import type { IntentLibraryRecordV3 } from "@intentvisible/core-schema";
 
 /** The four funnel stages (fl_tSemoW5N step 2). */
 export const BUYER_STAGES = [
@@ -47,7 +51,17 @@ export interface VisibilityPrompt {
   intent_id: string;
 }
 
-/** One versioned prompt set — the unit prompt generation persists. */
+/**
+ * One versioned prompt set — the unit prompt generation persists.
+ *
+ * Since correction-spec §4 T5 the set is a projection of the shop's Intent
+ * Library records, not a generation of its own: `provenance` is
+ * `llm_generated` (the library prompts' LLM origin, with the model id in
+ * `generationModel`) or `generated_from_kb` for sets projected from
+ * records the pre-T5 deterministic path wrote; `sourceScope` records the
+ * read scope — approved intents only, or all intents when none are
+ * approved yet.
+ */
 export interface VisibilityPromptSet {
   id: string;
   shopId: string;
@@ -57,8 +71,27 @@ export interface VisibilityPromptSet {
   mapVersion: number;
   language: string;
   prompts: VisibilityPrompt[];
+  /** The LLM model id the library prompts carry — null for kb-derived sets. */
+  generationModel: string | null;
+  /** The library read scope this set projected from — null for legacy rows. */
+  sourceScope: "approved_only" | "all_fallback" | null;
   createdAt: string;
 }
+
+/**
+ * What the Intent Library hands the visibility surface: the records to
+ * project prompts from, the scope they were selected under, and the
+ * library version the prompt set keys off.
+ */
+export interface LibraryPromptProjection {
+  records: IntentLibraryRecordV3[];
+  scope: "approved_only" | "all_fallback";
+  /** Max intent_version across the projected records — the set version base. */
+  libraryVersion: number;
+}
+
+/** The Intent Library read seam — `libraryPromptReader` satisfies it. */
+export type LibraryPromptReader = (shopId: string) => Promise<LibraryPromptProjection | null>;
 
 /** fl_tSemoW5N rubric + fl_RYLeL8Lm structured fields for one sample. */
 export interface ParsedSample {

@@ -5,9 +5,9 @@
  * the fake-client rule: no test ever touches the network or TREG_TOKEN.
  */
 
-import type { MarketingGraph } from "@intentvisible/core-schema";
+import type { IntentLibraryRecordV3, MarketingGraph } from "@intentvisible/core-schema";
 
-import { promptIdFor } from "./generate.js";
+import { promptIdFor } from "./library-projection.js";
 import type {
   VisibilityPrompt,
   VisibilityPromptSet,
@@ -157,11 +157,17 @@ export class TestQueue implements AnalyzeQueue {
 
 export class MemoryPromptSetStore implements VisibilityPromptSetStore {
   private readonly entries = new Map<string, VisibilityPromptSet>();
+  /** Save order — the tie-break when two sets share a version. */
+  private readonly savedOrder = new Map<string, number>();
+  private sequence = 0;
 
   async current(shopId: string): Promise<VisibilityPromptSet | null> {
     const all = [...this.entries.values()]
       .filter((entry) => entry.shopId === shopId)
-      .sort((a, b) => b.version - a.version);
+      .sort(
+        (a, b) =>
+          b.version - a.version || (this.savedOrder.get(b.id) ?? 0) - (this.savedOrder.get(a.id) ?? 0),
+      );
     return all[0] ?? null;
   }
 
@@ -176,6 +182,8 @@ export class MemoryPromptSetStore implements VisibilityPromptSetStore {
 
   async save(entry: VisibilityPromptSet): Promise<void> {
     this.entries.set(entry.id, entry);
+    this.savedOrder.set(entry.id, this.sequence);
+    this.sequence += 1;
   }
 }
 
@@ -356,6 +364,100 @@ export function testPromptSet(): VisibilityPromptSet {
     mapVersion: 1,
     language: "en",
     prompts: testPrompts(),
+    generationModel: null,
+    sourceScope: null,
     createdAt: FIXED_NOW,
   };
+}
+
+const LIBRARY_PROMPTS: Record<"intent_discover" | "intent_compare", { funnel_stage: IntentLibraryRecordV3["prompts"][number]["funnel_stage"]; text: string }[]> = {
+  intent_discover: [
+    { funnel_stage: "category_discovery", text: "I'm trying to figure out portable power stations for van life — what should I look for beyond the price tag?" },
+    { funnel_stage: "use_case_scenario", text: "How do I run a small office out of my van for a full day without hookups?" },
+    { funnel_stage: "use_case_scenario", text: "I camp off-grid for a week at a time — what power setup keeps my laptop and fridge going?" },
+    { funnel_stage: "head_to_head_comparison", text: "VoltWay vs EcoFlow for running a van office all day — which should I pick and why?" },
+    { funnel_stage: "trust_support_purchase_validation", text: "Is VoltWay reliable before I buy — are there real complaints about warranty or support I should know about?" },
+  ],
+  intent_compare: [
+    { funnel_stage: "category_discovery", text: "I'm comparing fast-charging portable power stations — what actually separates the good ones?" },
+    { funnel_stage: "use_case_scenario", text: "My van loses shore power mid-trip — how much fast-charging capacity do I need to recover in an hour?" },
+    { funnel_stage: "use_case_scenario", text: "I need to recharge during a lunch stop — which charging speed is realistic for a van-life setup?" },
+    { funnel_stage: "head_to_head_comparison", text: "VoltWay vs EcoFlow on charge speed for a van conversion — which one recovers faster and why?" },
+    { funnel_stage: "trust_support_purchase_validation", text: "Does VoltWay honor its warranty in practice — what do verified owners say about fast-charge degradation?" },
+  ],
+};
+
+/**
+ * The library records the T5 projection reads: two intents, each holding
+ * the fixed five-prompt buyer-voice composition an LLM pass wrote (recorded
+ * fixture content — no test touches the network). `testLibraryRecord`
+ * clones one so tests can flip review_status or merchant_edited without
+ * cross-test mutation.
+ */
+export function testLibraryRecord(intentId: keyof typeof LIBRARY_PROMPTS): IntentLibraryRecordV3 {
+  const category = intentId === "intent_discover" ? "Educational" : "Vendor Comparison";
+  return {
+    schema_version: "3.0.0",
+    intent_id: intentId,
+    intent_version: 1,
+    scope: "brand",
+    brand_id: "brand_voltway",
+    intent_name: intentId === "intent_discover" ? "Van-life power discovery" : "Fast-charge comparison",
+    persona_id: "persona_vanlife",
+    scenario_id: "scenario_vanlife_daily",
+    scenario_type: "daily_pain",
+    buyer_stage: "Solution Research",
+    intent_category: category,
+    persona: "Vanlife traveler",
+    pain_point: "the power station dies mid-trip and leaves them offline",
+    country: "US",
+    language: "en",
+    prompts: LIBRARY_PROMPTS[intentId]!.map((prompt, index) => ({
+      prompt_id: `prompt_${intentId}_${index}`,
+      text: prompt.text,
+      funnel_stage: prompt.funnel_stage,
+      branded: prompt.funnel_stage === "head_to_head_comparison" || prompt.funnel_stage === "trust_support_purchase_validation",
+      language: "en",
+    })),
+    recommended_content: {
+      angle: "Capacity math for a van office day",
+      required_proof: "The VoltWay product page publishes the 512Wh spec table and the 4.6-star review count",
+      recommended_cta: "See the capacity calculator",
+    },
+    landing_urls: ["https://voltway.com/products/voltcore"],
+    sku_ids: [],
+    evidence_urls: ["https://voltway.com/about", "https://voltway.com/products/voltcore"],
+    generation_method: "llm_with_page_evidence",
+    generation_model: "gemini-2.5-pro",
+    measurement_status: "not_measured",
+    measurement_source: null,
+    visibility_pct: null,
+    confidence: "high",
+    demand: {
+      keywords: ["van life power station"],
+      monthly_search_volume: null,
+      cpc: null,
+      competition: null,
+      status: "not_requested",
+      source: null,
+      enrichment_run_id: null,
+      enrichment_version: null,
+    },
+    priority: {
+      tier: null,
+      volume_tier: null,
+      fit_score: 0.9,
+      void_rate_pct: null,
+      status: "unscored",
+      unscored_reason: "volume_not_measured",
+    },
+    review_status: "approved",
+    merchant_edited: false,
+    generated_at: FIXED_NOW_EARLIER,
+  };
+}
+
+/** The approved-only library view the projection pipeline reads by default. */
+export function testLibraryRecords(): IntentLibraryRecordV3[] {
+  return [testLibraryRecord("intent_discover"), testLibraryRecord("intent_compare")];
 }

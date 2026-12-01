@@ -104,6 +104,8 @@ const PROMPT_SET: VisibilityPromptSet = {
   shopId: "shop_demo",
   version: 1,
   provenance: "generated_from_kb",
+  generationModel: "fixture-model-1",
+  sourceScope: null,
   mapId: "mm_test",
   mapVersion: 1,
   language: "en",

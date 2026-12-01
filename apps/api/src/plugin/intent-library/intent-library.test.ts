@@ -198,8 +198,8 @@ describe("IntentLibraryPipeline — the async generation chain", () => {
       detail: expect.stringContaining("treg_unavailable"),
     });
     expect(job.steps.find((step) => step.step === "prompt_generation")).toMatchObject({
-      status: "planned",
-      detail: expect.stringContaining("T5"),
+      status: "complete",
+      detail: expect.stringContaining("buyer-voice prompts by"),
     });
 
     const records = await pipeline.current(SHOP);
@@ -249,12 +249,13 @@ describe("IntentLibraryPipeline — the async generation chain", () => {
 
     const after = await pipeline.current(SHOP);
     expect(after).toHaveLength(RECORDED_EXPANSION_INTENT_COUNT);
-    // The patched record sits at v2 (its review-status write); the
-    // regeneration wrote nothing, so every other intent stays at v1.
+    // The T5 pass wrote one prompt version per record (v2); the patched
+    // record sits at v3 (its review-status write); the regeneration itself
+    // wrote nothing.
     for (const record of after) {
-      expect(record.intent_version).toBe(record.intent_id === target!.intent_id ? 2 : 1);
+      expect(record.intent_version).toBe(record.intent_id === target!.intent_id ? 3 : 2);
     }
-    expect((await store.listAudit(SHOP, target!.intent_id)).map((entry) => entry.toVersion)).toEqual([2, 1]);
+    expect((await store.listAudit(SHOP, target!.intent_id)).map((entry) => entry.toVersion)).toEqual([3, 2, 1]);
     const approved = await pipeline.record(SHOP, target!.intent_id);
     expect(approved).toMatchObject({ review_status: "approved", merchant_edited: false });
   });
@@ -290,7 +291,7 @@ describe("IntentLibraryPipeline — the async generation chain", () => {
     expect(after).toHaveLength(RECORDED_EXPANSION_INTENT_COUNT);
     const carried = await pipeline.record(SHOP, target!.intent_id);
     expect(carried).toMatchObject({
-      intent_version: 2,
+      intent_version: 3,
       intent_name: "merchant renamed intent",
       pain_point: "merchant reworded pain point",
       merchant_edited: true,
@@ -380,7 +381,7 @@ describe("IntentLibraryPipeline — the merchant PATCH", () => {
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.record).toMatchObject({
-      intent_version: 2,
+      intent_version: 3,
       intent_name: "renamed intent",
       merchant_edited: true,
       review_status: "draft",
@@ -397,8 +398,10 @@ describe("IntentLibraryPipeline — the merchant PATCH", () => {
     const audit = await harness.pipeline.audit(SHOP, target.intent_id);
     expect(audit[0]).toMatchObject({
       intentId: target.intent_id,
-      fromVersion: 1,
-      toVersion: 2,
+      // The chain left the record at v2 (the T5 prompt write); the patch
+      // writes v3 on top of it.
+      fromVersion: 2,
+      toVersion: 3,
       changeSource: "merchant_edit",
       patch: JSON.stringify({ intent_name: "renamed intent", prompts: [{ text: "a rewritten prompt", funnel_stage: "category_discovery" }], recommended_content: { angle: "rewritten angle" } }),
     });
@@ -437,8 +440,9 @@ describe("IntentLibraryPipeline — the merchant PATCH", () => {
         prompts: [{ text: "a prompt", funnel_stage: "Not A Funnel Stage" }],
       }),
     ).toMatchObject({ ok: false, reason: "invalid_request" });
-    // The failed patch wrote nothing.
-    expect(await harness.pipeline.record(SHOP, target.intent_id)).toMatchObject({ intent_version: 1 });
+    // The failed patch wrote nothing — the record keeps the T5 version
+    // (v2) the generation chain wrote.
+    expect(await harness.pipeline.record(SHOP, target.intent_id)).toMatchObject({ intent_version: 2 });
   });
 });
 
@@ -453,7 +457,8 @@ describe("The Drizzle store — version contract", () => {
     const first = (await harness.pipeline.current(SHOP))[0]!;
     await harness.pipeline.patch(SHOP, first.intent_id, { intent_name: "second version name" });
     expect(await harness.pipeline.record(SHOP, first.intent_id)).toMatchObject({
-      intent_version: 2,
+      // v2 is the chain's T5 prompt write; the patch writes v3.
+      intent_version: 3,
       intent_name: "second version name",
     });
   });
@@ -564,8 +569,11 @@ describe("Intent Library routes", () => {
     // Landing URLs stay empty until the site-intent matching pass exists —
     // the chain renders the coverage gap truthfully, never a filler URL.
     expect(body.chain.landing_urls).toEqual([]);
-    expect(body.chain.audit).toHaveLength(1);
-    expect(body.chain.audit[0]).toMatchObject({ fromVersion: 0, toVersion: 1 });
+    // Two audited writes: the regeneration (v1) and the T5 prompt write
+    // (v2) — newest first.
+    expect(body.chain.audit).toHaveLength(2);
+    expect(body.chain.audit[0]).toMatchObject({ fromVersion: 1, toVersion: 2 });
+    expect(body.chain.audit[1]).toMatchObject({ fromVersion: 0, toVersion: 1 });
 
     expect(
       (await app.inject({ method: "GET", url: `/v1/plugin/intent-library/int_nope?shop_id=${SHOP}` })).json(),
@@ -588,7 +596,7 @@ describe("Intent Library routes", () => {
     expect(patched.statusCode).toBe(200);
     expect((patched.json() as { record: { intent_name: string; intent_version: number } }).record).toMatchObject({
       intent_name: "http renamed",
-      intent_version: 2,
+      intent_version: 3,
     });
 
     expect(
