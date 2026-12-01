@@ -32,11 +32,16 @@ import {
 import { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-store.js";
 import { TregDataForSeoClient, TregAiSearchClient } from "@intentvisible/plugin-logic";
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
+import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
 import { MarketingMapPipeline } from "./plugin/marketing-map/pipeline.js";
 import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
 import { libraryPromptReader } from "./plugin/intent-library/prompt-source.js";
 import { recordedAdapter } from "./plugin/marketing-map/recorded-fixture.js";
+import {
+  recordedDemandEnrichment,
+  recordedLibraryAdapter,
+} from "./plugin/intent-library/recorded-fixture.js";
 import {
   VisibilityPromptsPipeline,
   VisibilityRunPipeline,
@@ -241,6 +246,28 @@ async function main(): Promise<void> {
     clock,
   });
 
+  // Intent Library: same pipeline the live server runs, on the recorded
+  // adapters — the seeded demo library is served by real reads, and the
+  // demo/e2e generate/regenerate journey exercises the genuine async
+  // chain with zero network.
+  const intentLibraryStore = new DrizzleIntentLibraryStore(pluginDb);
+  const intentLibraryPipeline = new IntentLibraryPipeline({
+    mapPipeline: marketingMapPipeline,
+    readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
+    readProductInventory: (shopId) => productInventoryStore.latest(shopId),
+    store: intentLibraryStore,
+    adapter: kbProvider?.ok
+      ? new FetchChatAdapter({
+          baseUrl: kbProvider.config.baseUrl,
+          apiKey: kbProvider.config.apiKey,
+          model: kbProvider.config.model,
+        })
+      : recordedLibraryAdapter(),
+    clock,
+    log: (...parts) => console.log(...parts),
+    runDemandEnrichment: recordedDemandEnrichment(),
+  });
+
   const app = buildApp({
     pipeline,
     jobStore,
@@ -250,6 +277,10 @@ async function main(): Promise<void> {
       store: new DrizzlePluginReadStore(pluginDb),
       dataMode: "llm_simulated",
       asOf: SEED_AS_OF,
+      // The seed-backed intents pair is omitted: the library surface
+      // owns /v1/plugin/shops/:shop_id/intents here, same as the live
+      // server.
+      omitIntentsRoutes: true,
     },
     brandKnowledge: {
       shops: new DrizzlePluginReadStore(pluginDb),
@@ -284,14 +315,28 @@ async function main(): Promise<void> {
       nowIso: () => clock.isoNow(),
     },
 
+    intentLibrary: {
+      shops: new DrizzlePluginReadStore(pluginDb),
+      pipeline: intentLibraryPipeline,
+      readMap: (shopId) => marketingMapStore.current(shopId),
+      readEnrichmentRun: async () => null,
+      dataMode: "llm_simulated",
+    },
+
     // Site-intent matching: deterministic by default (no provider, no
     // network); each run pins the map row and inventory run it matched.
+    // T7 parity with the live composition: records come from the shop's
+    // Intent Library and matched URLs sync back onto the records.
     siteIntent: {
       shops: new DrizzlePluginReadStore(pluginDb),
       pipeline: new SiteIntentPipeline({
         store: new DrizzleSiteIntentStore(pluginDb),
         readMarketingMap: (shopId) => marketingMapStore.current(shopId),
         readInventory: (shopId) => productInventoryStore.latest(shopId),
+        readLibraryRecords: (shopId) => intentLibraryStore.currentRecords(shopId),
+        afterRun: async (shopId, run) => {
+          await intentLibraryPipeline.syncLandingUrls(shopId, run);
+        },
         clock,
       }),
       dataMode: "llm_simulated",
