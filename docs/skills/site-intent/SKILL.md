@@ -1,13 +1,14 @@
 ---
 name: site-intent
 description: >
-  Matches a merchant's Marketing Map Search Intents (User Persona → Use
-  Scenario → Search Intent) to every product landing page in their
-  Product landing-page inventory, producing ranked intent↔page matches
-  with evidence rationales — or an explicit unmatched verdict when no
-  page serves an intent. Use when an agent needs to know which of the
-  merchant's product pages answer which buyer search intent, where the
-  site has coverage gaps, and which pages to optimize first.
+  Matches a merchant's buyer intents — the canonical Intent Library
+  records (IntentLibraryRecordV3) generated from the Marketing Map's PSI
+  modeling (User Persona → Use Scenario → Intent) — to every product
+  landing page in their Product landing-page inventory, producing ranked
+  intent↔page matches with evidence rationales — or an explicit unmatched
+  verdict when no page serves an intent. Use when an agent needs to know
+  which of the merchant's product pages answer which buyer search intent,
+  where the site has coverage gaps, and which pages to optimize first.
 ---
 
 # Site Intent — Intent↔Page Matching
@@ -21,18 +22,22 @@ as-is. Nothing is repo-bound — the only dependencies are the HTTP
 endpoints below. It composes two upstream skills:
 
 - **site-research** — which produced the Brand Knowledge Base, the
-  Marketing Map (PSI modeling: User Persona → Use Scenario → Search
-  Intent), and the product landing-page inventory with per-evidence
-  provenance.
-- The Marketing Map and product-inventory read contracts (stable
-  plugin-API routes from the two prerequisite features).
+  Marketing Map (PSI modeling: User Persona → Use Scenario → Intent),
+  the product landing-page inventory with per-evidence provenance, and —
+  through the Intent Library generate job — the canonical
+  `IntentLibraryRecordV3` intent records the matcher consumes.
+- The Marketing Map, product-inventory, and Intent Library read
+  contracts (stable plugin-API routes from the prerequisite features).
 
-The matcher consumes both stored results through their API reads; it
-never re-crawls, never re-derives the map, and never invents a page.
+The matcher consumes the stored results through their API reads; it
+never re-crawls, never re-derives the map or the library, and never
+invents a page.
 
 ## What this skill answers
 
-For every Search Intent in the merchant's Marketing Map:
+For every buyer intent in the merchant's Intent Library (the canonical
+`IntentLibraryRecordV3` records; before a library exists, the Marketing
+Map's intent topics):
 
 1. **Which product landing pages serve it** — ranked, at most five per
    intent, each with a three-part evidence rationale.
@@ -69,15 +74,28 @@ and inventory on each run, never measured from live traffic.
 
 ### Prerequisite reads (run these first)
 
-- `GET /v1/plugin/marketing-map?shop_id=...` → the Marketing Map graph
-  (`schema_version: "marketing-map.v2"`, three columns: personas →
-  scenarios → intents). `provenance: "generated_from_kb"`.
+- `GET /v1/plugin/marketing-map?shop_id=...` → the Marketing Map graph —
+  a core-schema MarketingGraph (PersonaRecordSchema personas,
+  ScenarioRecordSchema scenarios, three scenario types per persona),
+  `provenance: "llm_generated"`. A stored pre-library map comes back
+  marked `legacy: true` with its raw payload preserved — regenerate it
+  (site-research skill) instead of matching against it; the matcher
+  itself refuses to fake the missing fields.
 - `GET /v1/plugin/products/inventory?shop_id=...` → the persisted
   inventory run (`provenance: "site_crawl"`), each page with
   `classification`, `provenance`, and per-evidence provenance labels.
+- `GET /v1/plugin/intent-library?shop_id=...` → the canonical library
+  records (`IntentLibraryRecordV3`: `intent_id`, `intent_name`,
+  `buyer_stage`, `intent_category`, `persona_id`, `scenario_id`,
+  `demand.keywords`, `landing_urls`, `review_status`, ...). When the
+  library is non-empty, deterministic matching runs over these records —
+  approved first, then by intent id — instead of the map's intent
+  topics; the run's `landing_urls` sync writes matched pages back into
+  the records. An empty library falls back to the map's intent topics.
 
-Both must exist before matching. Matching against a stale map or
-inventory is diagnosed by the version fields the run records — see
+Both must exist before matching (the library read is optional — an empty
+library falls back to the map's intent topics). Matching against a stale
+map or inventory is diagnosed by the version fields the run records — see
 "Versioning and re-runs" below.
 
 ### POST /v1/plugin/site-intent/match
@@ -136,11 +154,13 @@ Request: `{"shop_id": "...", "mode": "deterministic" | "llm_assisted"}`
 `mode` defaults to `deterministic`. The response is synchronous — there
 is no job id; failures are typed.
 
-Deterministic mode is a pure function: for each Search Intent it scores
+Deterministic mode is a pure function: for each buyer intent it scores
 every candidate page (the inventory's `product_landing_page` and
 `likely_product` pages — never `collection_or_other` or `uncertain`)
-by token overlap between the intent's own text (name, core need) and
-its persona/scenario context on one side, and the page's recorded
+by token overlap between the intent's own need surface (library-backed:
+the record's `demand.keywords` when present, else its `pain_point`;
+topic-backed: the intent topic's name and core need) and its
+persona/scenario context on one side, and the page's recorded
 observations (title, URL path, classification evidence) on the other.
 Candidate pages need several distinct need-term overlaps to clear the
 normalized threshold (0.25) — one stray shared word never matches. At
@@ -184,11 +204,17 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
    shop id. Prefer `deterministic` mode (idempotent re-runs, fully
    evidence-grounded); use `llm_assisted` when the merchant wants
    richer rationales or when deterministic scores leave too many
-   intents unmatched and the merchant asks for a second pass.
+   intents unmatched and the merchant asks for a second pass. Note:
+   `llm_assisted` runs over the pinned graph's intent topics, never
+   over the library records — the library-backed deterministic path is
+   the one that feeds `landing_urls` back into the records.
 3. **Read the run back.** `GET /v1/plugin/site-intent?shop_id=...`
    returns the latest persisted run — the stable contract every
    downstream consumer (Marketing Map intent cards, Product & SKU
-   matched-intents column, this skill's reporting) reads.
+   matched-intents column, this skill's reporting) reads. A run over a
+   non-empty library is the canonical source for the records'
+   `landing_urls` — the matched pages flow back into the library, and
+   the Product Landing Pages page renders them from there.
 4. **Interpret matched intents.** Each match carries `rank`, `score`,
    and a three-part rationale:
    - `product_alignment` — the product/feature evidence on the page
@@ -203,8 +229,10 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
 5. **Report unmatched intents as the finding.** An intent with
    `status: "unmatched"` has no page whose evidence supports it — say
    so plainly to the merchant as an optimization gap: either build the
-   page or extend an existing one. Never force a match, never lower
-   the threshold to manufacture one, and never present "unmatched" as
+   page or extend an existing one. In the library this is exactly the
+   record's empty-`landing_urls` coverage gap, rendered as such on the
+   Product Landing Pages page. Never force a match, never lower the
+   threshold to manufacture one, and never present "unmatched" as
    a system failure. An empty `matches` array with `status:
    "unmatched"` is a successful, informative result.
 6. **Re-run when inputs change.** Matching is deterministic and
@@ -218,8 +246,8 @@ Every error is `{"error":{"reason","detail"}}` — never a bare 500.
 ## Versioning and re-runs
 
 - Runs persist per shop with a monotonically increasing `version`
-  (highest version wins on read, like the keyword-enrichment and
-  inventory runs).
+  (highest version wins on read, like the keyword-enrichment,
+  inventory, and intent-library stores).
 - Every run pins the exact `map_id`/`map_version` and
   `inventory_run_id`/`inventory_version` it matched — provenance that
   survives later changes on either side.
@@ -234,9 +262,13 @@ response above. The invariants that make it safe to consume:
 
 - `provenance` is always `generated` — derived data, never measured
   behavior.
-- `intents[]` covers the intents of the pinned map version; each record
-  carries its `persona_id` and `scenario_id` so a consumer can render
-  the full chain without re-reading the map.
+- `intents[]` covers the intents of the pinned inputs — the library's
+  records (approved first, then by intent id) when a library exists,
+  otherwise the pinned map version's intent topics; each record carries
+  its `persona_id` and `scenario_id` so a consumer can render the full
+  chain without re-reading the map. Library-backed records carry the
+  ids that resolve in the pinned graph; topic-backed records carry
+  `null` bindings (never a fabricated id).
 - `status` is exactly `matched` or `unmatched`; `unmatched` records
   always have `matches: []`. A consumer must treat a missing intent
   record as "not in this run" (stale run), never as unmatched.
