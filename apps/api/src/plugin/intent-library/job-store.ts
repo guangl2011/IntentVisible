@@ -27,7 +27,7 @@ export const INTENT_LIBRARY_JOB_STEPS = [
 ] as const;
 export type IntentLibraryJobStepName = (typeof INTENT_LIBRARY_JOB_STEPS)[number];
 
-export type IntentLibraryJobStepStatus = "complete" | "failed" | "planned";
+export type IntentLibraryJobStepStatus = "complete" | "failed" | "planned" | "warning";
 
 export interface IntentLibraryJobStep {
   step: IntentLibraryJobStepName;

@@ -12,6 +12,7 @@
 import { openSync, closeSync } from "node:fs";
 
 import { FetchChatAdapter, resolveProviderConfig } from "@intentvisible/intent-engine";
+import { TregDataForSeoClient } from "@intentvisible/plugin-logic";
 import { LocalFileSnapshotStore, SystemClock, UrlExtractor } from "@intentvisible/url-extractor";
 import {
   migratePluginDb,
@@ -42,8 +43,14 @@ import {
   RobotsAwareInventoryCrawler,
 } from "./plugin/product-inventory/crawler.js";
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
+import { createEnrichmentRun } from "./plugin/keyword-enrichment/service.js";
 import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
+import { latestIntentVoidRates } from "./plugin/intent-library/visibility-void.js";
+import {
+  DrizzleVisibilityPromptSetStore,
+  DrizzleVisibilityRunStore,
+} from "./plugin/site-visibility/store.js";
 
 async function main(): Promise<void> {
   const model = process.env.LLM_MODEL;
@@ -169,6 +176,13 @@ async function livePluginDepsFromEnv(
     adapter: llmAdapter,
     clock,
   });
+  const enrichmentStore = new DrizzleKeywordEnrichmentStore(pluginDb);
+  // T4 demand enrichment: the enrichment route's own service, called with
+  // source "brand_knowledge". The pay-per-call relay never mounts without
+  // a token — the pipeline then completes the job with a typed warning and
+  // every record stays not_requested (spec §4 T4).
+  const tregClient =
+    process.env.TREG_TOKEN === undefined ? null : new TregDataForSeoClient(process.env.TREG_TOKEN);
   const intentLibraryPipeline = new IntentLibraryPipeline({
     mapPipeline: marketingMapPipeline,
     readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
@@ -177,8 +191,41 @@ async function livePluginDepsFromEnv(
     adapter: llmAdapter,
     clock,
     log: (...parts) => console.log(...parts),
+    runDemandEnrichment: async (shopId, keywords) => {
+      if (tregClient === null) {
+        return {
+          ok: false,
+          reason: "treg_unavailable",
+          detail: "TREG_TOKEN is not configured — keyword enrichment is unavailable",
+        };
+      }
+      const result = await createEnrichmentRun(
+        {
+          shops,
+          treg: tregClient,
+          store: enrichmentStore,
+          nowIso: () => clock.isoNow(),
+        },
+        { shopId, keywords, source: "brand_knowledge" },
+      );
+      return result.ok
+        ? {
+            ok: true,
+            runId: result.run.id,
+            runVersion: result.run.version,
+            keywords: result.run.keywords,
+          }
+        : { ok: false, reason: result.reason, detail: result.detail };
+    },
+    readVisibilityIntentVoid: (shopId) =>
+      latestIntentVoidRates(
+        {
+          runs: new DrizzleVisibilityRunStore(pluginDb),
+          promptSets: new DrizzleVisibilityPromptSetStore(pluginDb),
+        },
+        shopId,
+      ),
   });
-  const enrichmentStore = new DrizzleKeywordEnrichmentStore(pluginDb);
 
   return {
     brandKnowledge: { shops, pipeline: brandKnowledgePipeline },

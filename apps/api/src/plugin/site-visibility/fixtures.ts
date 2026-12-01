@@ -165,13 +165,17 @@ export class MemoryPromptSetStore implements VisibilityPromptSetStore {
     return all[0] ?? null;
   }
 
+  async get(id: string): Promise<VisibilityPromptSet | null> {
+    return this.entries.get(id) ?? null;
+  }
+
   async nextVersion(shopId: string): Promise<number> {
     const current = await this.current(shopId);
     return current === null ? 1 : current.version + 1;
   }
 
   async save(entry: VisibilityPromptSet): Promise<void> {
-    this.entries.set(`${entry.shopId}:${entry.version}`, entry);
+    this.entries.set(entry.id, entry);
   }
 }
 
