@@ -262,40 +262,39 @@ test("§2.9: landing page audit list has score ring + status badge + uplift", as
   await expect(page.getByText("not a guarantee of performance", { exact: false })).toBeVisible();
 });
 
-test("buyer intents: provenance labels, single-day flag, explicit not-measured", async ({
+test("buyer intents: mapped demo library, unscored priority, explicit not-measured", async ({
   page,
 }) => {
   await login(page);
   await page.goto("/plugin/intents");
 
-  // All four seed units render, grouped with persona × stage.
+  // The seeded demo rows read through the v3 library surface, grouped
+  // with persona × stage.
   await expect(page.getByRole("link", { name: "S2000 vs rival power stations" })).toBeVisible();
   await expect(page.getByRole("link", { name: "How long the S2000 runs a 12V fridge" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Solar panel sizing for S2000" })).toBeVisible();
 
-  // Rolling measurement shows engines + window.
-  await expect(
-    page.getByText("41.2% · chatgpt.com, perplexity · 2026-11-16 → 2026-11-22 · rolling"),
-  ).toBeVisible();
+  // The mapped legacy records are unscored — the reason renders, never
+  // an invented tier.
+  await expect(page.getByText("Unscored").first()).toBeVisible();
 
-  // The single-day unit is labeled as a snapshot, never steady state.
-  await expect(
-    page.getByText("12.8% · chatgpt.com · 2026-11-22 → 2026-11-22 · single-day snapshot"),
-  ).toBeVisible();
+  // Volume and visibility render the explicit state — never a fabricated
+  // number for a unit the plugin has not measured.
+  await expect(page.getByText("Not measured").first()).toBeVisible();
 
-  // The not-measured unit shows the explicit state — never an invented volume.
-  await expect(page.getByText("not measured")).toBeVisible();
+  // Landing-page coverage renders the gap badge, not a placeholder URL.
+  await expect(page.getByText("gap", { exact: true }).first()).toBeVisible();
 
   // Red line: no fabricated search-volume number anywhere on the surface.
   const body = await page.locator("main").textContent();
   expect(body).not.toContain("search volume");
 });
 
-test("buyer intent detail: prompt cards carry the same provenance", async ({ page }) => {
+test("buyer intent detail: evidence chain and funnel prompts carry the record", async ({ page }) => {
   await login(page);
-  await page.goto("/plugin/intents/intent_how_long_fridge");
+  await page.goto("/plugin/intents/int_legacy_intent_how_long_fridge");
   await expect(page.getByText("how long will a power station run a 12v fridge")).toBeVisible();
-  await expect(page.getByText("single-day snapshot")).toBeVisible();
+  await expect(page.getByText("None matched yet")).toBeVisible();
 });
 
 test("attribution: §2.3 subviews, estimated badges, demand-gap buckets, withheld score", async ({

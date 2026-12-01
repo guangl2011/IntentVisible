@@ -54,6 +54,15 @@ import { SiteIntentPipeline } from "./plugin/site-intent/pipeline.js";
 import { DrizzleSiteIntentStore } from "./plugin/site-intent/store.js";
 import { DrizzleProductInventoryStore } from "./plugin/product-inventory/store.js";
 import { FixtureInventoryCrawler } from "./plugin/product-inventory/fixture-crawler.js";
+import {
+  intentPrompts,
+  intentUnits,
+} from "@intentvisible/plugin-schema";
+import {
+  mapLegacyIntentUnitToV3,
+  type LegacyIntentUnitInput,
+} from "@intentvisible/core-schema";
+import { eq } from "drizzle-orm";
 import { DEMO_SHOP_ID, SEED_AS_OF } from "@intentvisible/plugin-schema/seed";
 import {
   TEST_ACCESS_TOKEN,
@@ -268,6 +277,52 @@ async function main(): Promise<void> {
     runDemandEnrichment: recordedDemandEnrichment(),
   });
 
+  // The demo shop's seeded rows are pre-v3 intent_units (correction spec
+  // §3's legacy reader): the library reads map them read-time to
+  // conservative v3 records — unscored, demand not_requested, review
+  // status per the legacy mapping — until a generation writes real v3
+  // rows for the shop. Read-time only: no stored data is rewritten.
+  const legacyUnitRecords = async (shopId: string) => {
+    const [units, prompts] = await Promise.all([
+      pluginDb.select().from(intentUnits).where(eq(intentUnits.shopId, shopId)),
+      pluginDb.select().from(intentPrompts).where(eq(intentPrompts.shopId, shopId)),
+    ]);
+    return units.map((unit) =>
+      // The seed writes each row through IntentUnitContract.parse, so the
+      // string columns carry exactly the mapper's v1 vocabulary — the
+      // cast narrows the drizzle column types to that contract.
+      mapLegacyIntentUnitToV3(
+        {
+          intent_id: unit.intentId,
+          intent_version: unit.intentVersion,
+          scope: unit.scope,
+          intent_name: unit.intentName,
+          buyer_stage: unit.buyerStage,
+          intent_category: unit.intentCategory,
+          persona: unit.persona,
+          pain_point: unit.painPoint,
+          status: unit.status,
+          confidence: unit.confidence,
+          evidence_urls: unit.evidenceUrls,
+          prompts: prompts
+            .filter((p) => p.intentId === unit.intentId)
+            .map((p) => ({ prompt_text: p.promptText, is_primary: p.isPrimary })),
+        } as LegacyIntentUnitInput,
+        // Demo market context, supplied not invented: the seeded demo
+        // storefront is the Solix-shaped US/EN brand.
+        { brand_id: "brand_solix", country: "US", language: "en" },
+      ),
+    );
+  };
+  const demoLibraryPipeline = Object.create(intentLibraryPipeline) as IntentLibraryPipeline;
+  demoLibraryPipeline.current = async (shopId: string) => {
+    const v3 = await intentLibraryPipeline.current(shopId);
+    return v3.length > 0 ? v3 : legacyUnitRecords(shopId);
+  };
+  demoLibraryPipeline.record = async (shopId: string, intentId: string) =>
+    (await intentLibraryPipeline.record(shopId, intentId)) ??
+    ((await legacyUnitRecords(shopId)).find((r) => r.intent_id === intentId) ?? null);
+
   const app = buildApp({
     pipeline,
     jobStore,
@@ -317,7 +372,7 @@ async function main(): Promise<void> {
 
     intentLibrary: {
       shops: new DrizzlePluginReadStore(pluginDb),
-      pipeline: intentLibraryPipeline,
+      pipeline: demoLibraryPipeline,
       readMap: (shopId) => marketingMapStore.current(shopId),
       readEnrichmentRun: async () => null,
       dataMode: "llm_simulated",
