@@ -27,6 +27,8 @@ import { isActiveVisibilityRun, type VisibilityRunStatus } from "./types.js";
 
 export interface VisibilityPromptSetStore {
   current(shopId: string): Promise<VisibilityPromptSet | null>;
+  /** The exact set a stored run pinned — null when the id is unknown. */
+  get(id: string): Promise<VisibilityPromptSet | null>;
   nextVersion(shopId: string): Promise<number>;
   save(entry: VisibilityPromptSet): Promise<void>;
 }
@@ -41,6 +43,28 @@ export class DrizzleVisibilityPromptSetStore implements VisibilityPromptSetStore
       .from(visibilityPromptSets)
       .where(eq(visibilityPromptSets.shopId, shopId))
       .orderBy(desc(visibilityPromptSets.version))
+      .limit(1);
+    if (!row) {
+      return null;
+    }
+    return {
+      id: row.id,
+      shopId: row.shopId,
+      version: row.version,
+      provenance: row.provenance as VisibilityPromptProvenance,
+      mapId: row.mapId,
+      mapVersion: row.mapVersion,
+      language: row.language,
+      prompts: (JSON.parse(row.payload) as { prompts: VisibilityPrompt[] }).prompts,
+      createdAt: row.createdAt,
+    };
+  }
+
+  async get(id: string): Promise<VisibilityPromptSet | null> {
+    const [row] = await this.db
+      .select()
+      .from(visibilityPromptSets)
+      .where(eq(visibilityPromptSets.id, id))
       .limit(1);
     if (!row) {
       return null;

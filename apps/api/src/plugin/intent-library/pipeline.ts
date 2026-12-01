@@ -1,9 +1,10 @@
 /**
  * The Intent Library pipeline (correction spec §4 T3): an async job
  * running the chain T2 (Marketing Map, idempotent) → T3 (scenario-targeted
- * intent expansion). T4 (demand enrichment) and T5 (buyer-voice prompt
- * generation) stay in the job's step list as planned steps the chain
- * stops before — the job status reflects exactly what ran.
+ * intent expansion) → T4 (demand enrichment + derived S/A/B priority).
+ * T5 (buyer-voice prompt generation) stays in the job's step list as a
+ * planned step the chain stops before — the job status reflects exactly
+ * what ran.
  *
  * Versioning contract: rows are insert-only. The engine's dedup assigns
  * ids and change-only versions against the stored library view; the merge
@@ -22,6 +23,7 @@ import {
   BUYER_STAGE_V2_TO_FUNNEL_STAGE,
   type IntentLibraryRecordV3,
   IntentLibraryRecordV3Schema,
+  type MarketingGraph,
   type REVIEW_STATUSES,
 } from "@intentvisible/core-schema";
 import {
@@ -45,7 +47,27 @@ import {
   type IntentLibraryJobRecord,
   type IntentLibraryJobStep,
 } from "./job-store.js";
+import {
+  buildDemandBlock,
+  buildPriority,
+  collectEnrichmentKeywords,
+  fingerprintPhrasesOfGraph,
+  resolveVoidRate,
+  selectIntentDemand,
+  spotCheckVoidRateOfGraph,
+} from "./demand-enrichment.js";
 import type { IntentLibraryStore } from "./store.js";
+import type { EnrichedKeyword } from "../keyword-enrichment/types.js";
+
+/**
+ * The enrichment call the T4 step makes, behind a seam so tests replay a
+ * recorded DataForSEO fixture and no test ever touches the network. A
+ * typed treg failure rides through as `{ ok: false }` — the step turns it
+ * into a warning, never a chain failure (spec §4 T4).
+ */
+export type DemandEnrichmentRunOutcome =
+  | { ok: true; runId: string; runVersion: number; keywords: EnrichedKeyword[] }
+  | { ok: false; reason: string; detail: string };
 
 export interface IntentLibraryPipelineDeps {
   mapPipeline: MarketingMapPipeline;
@@ -54,6 +76,17 @@ export interface IntentLibraryPipelineDeps {
   store: IntentLibraryStore;
   adapter: LlmAdapter;
   clock: Clock;
+  /** The T4 keyword-enrichment call — source "brand_knowledge" is the seam caller's choice. */
+  runDemandEnrichment: (
+    shopId: string,
+    keywords: readonly string[],
+  ) => Promise<DemandEnrichmentRunOutcome>;
+  /**
+   * The latest site-visibility run's per-intent opportunity void rates —
+   * the first rung of the T4 void ladder. Unwired means no visibility
+   * measurement exists (an empty map), never a default value.
+   */
+  readVisibilityIntentVoid?: (shopId: string) => Promise<Map<string, number>>;
   log?: (...parts: unknown[]) => void;
 }
 
@@ -80,6 +113,11 @@ export class IntentLibraryPipeline {
   private readonly store: IntentLibraryStore;
   private readonly adapter: LlmAdapter;
   private readonly clock: Clock;
+  private readonly runDemandEnrichment: (
+    shopId: string,
+    keywords: readonly string[],
+  ) => Promise<DemandEnrichmentRunOutcome>;
+  private readonly readVisibilityIntentVoid: (shopId: string) => Promise<Map<string, number>>;
   private readonly log: (...parts: unknown[]) => void;
   private readonly jobs: MemoryIntentLibraryJobStore;
 
@@ -90,6 +128,8 @@ export class IntentLibraryPipeline {
     this.store = deps.store;
     this.adapter = deps.adapter;
     this.clock = deps.clock;
+    this.runDemandEnrichment = deps.runDemandEnrichment;
+    this.readVisibilityIntentVoid = deps.readVisibilityIntentVoid ?? (async () => new Map());
     this.log = deps.log ?? (() => {});
     this.jobs = deps.jobs ?? new MemoryIntentLibraryJobStore();
   }
@@ -116,11 +156,7 @@ export class IntentLibraryPipeline {
       steps: [
         { step: "marketing_map", status: "planned" },
         { step: "intent_expansion", status: "planned" },
-        {
-          step: "demand_enrichment",
-          status: "planned",
-          detail: "planned (spec T4) — not implemented yet; the chain stops after implemented steps",
-        },
+        { step: "demand_enrichment", status: "planned" },
         {
           step: "prompt_generation",
           status: "planned",
@@ -362,7 +398,105 @@ export class IntentLibraryPipeline {
     job.records_written = written;
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
-    // T4/T5 remain "planned" — the chain stops here and the job says so.
+
+    // --- T4: demand enrichment + S/A/B priority ---
+    await this.runDemandEnrichmentStep(job, shopId, map.map);
+    job.updated_at = this.clock.isoNow();
+    await this.jobs.save(job);
+    // T5 remains "planned" — the chain stops here and the job says so.
+  }
+
+  /**
+   * T4 (correction spec §4): one keyword-enrichment run over every
+   * intent's demand keywords plus the personas' fingerprint phrases, then
+   * the measured results written back per record with the run id/version,
+   * and the tier derived by derivePriorityTier over the resolved void
+   * rate. A typed treg failure leaves every record `not_requested` and the
+   * job completes with a `warning` step — the typed reason is kept in the
+   * step detail, never swallowed and never a chain failure.
+   */
+  private async runDemandEnrichmentStep(
+    job: IntentLibraryJobRecord,
+    shopId: string,
+    graph: MarketingGraph,
+  ): Promise<void> {
+    const step = job.steps.find((entry) => entry.step === "demand_enrichment");
+    const records = await this.store.currentRecords(shopId);
+    const keywords = collectEnrichmentKeywords(
+      records,
+      fingerprintPhrasesOfGraph(graph.personas),
+    );
+    if (keywords.length === 0) {
+      if (step !== undefined) {
+        step.status = "complete";
+        step.detail = "no demand keywords or fingerprint phrases to enrich — records stay not_requested";
+      }
+      return;
+    }
+
+    const run = await this.runDemandEnrichment(shopId, keywords);
+    if (!run.ok) {
+      if (step !== undefined) {
+        step.status = "warning";
+        step.detail = `demand enrichment skipped — ${run.reason}: ${run.detail}; records stay not_requested`;
+      }
+      return;
+    }
+
+    const byKeyword = new Map(run.keywords.map((keyword) => [keyword.keyword, keyword]));
+    const visibilityVoids = await this.readVisibilityIntentVoid(shopId);
+    const spotCheckVoid = spotCheckVoidRateOfGraph(graph);
+    let measured = 0;
+    let noData = 0;
+    let scored = 0;
+    let written = 0;
+    for (const record of records) {
+      const measurement = selectIntentDemand(record.demand.keywords, byKeyword);
+      if (measurement.status === "measured") {
+        measured += 1;
+      } else {
+        noData += 1;
+      }
+      const demand = buildDemandBlock(record, measurement, {
+        id: run.runId,
+        version: run.runVersion,
+      });
+      const voidRatePct = resolveVoidRate(visibilityVoids.get(record.intent_id), spotCheckVoid);
+      const priority = buildPriority({
+        demandMeasured: measurement.status === "measured",
+        fitScore: record.priority.fit_score,
+        voidRatePct,
+        monthlySearchVolume: measurement.monthly_search_volume,
+      });
+      if (priority.status === "scored") scored += 1;
+      // Unchanged blocks write nothing — an idempotent replay of the same
+      // run is not a new version.
+      if (
+        JSON.stringify(record.demand) === JSON.stringify(demand) &&
+        JSON.stringify(record.priority) === JSON.stringify(priority)
+      ) {
+        continue;
+      }
+      // The v3 contract is the write gate — a shape violation is a loud
+      // error, never a stored bad row.
+      const validated = IntentLibraryRecordV3Schema.parse({
+        ...record,
+        intent_version: record.intent_version + 1,
+        demand,
+        priority,
+      });
+      await this.store.saveVersion(shopId, validated, {
+        fromVersion: record.intent_version,
+        changeSource: "demand_enrichment",
+        patch: JSON.stringify({ enrichment_run_id: run.runId, enrichment_version: run.runVersion }),
+        createdAt: this.clock.isoNow(),
+      });
+      written += 1;
+    }
+    if (step !== undefined) {
+      step.status = "complete";
+      step.detail = `enrichment run ${run.runId} v${run.runVersion} — ${keywords.length} keyword(s) submitted, ${measured} measured / ${noData} no_data, ${scored} scored, ${written} version(s) written`;
+    }
   }
 
   /**

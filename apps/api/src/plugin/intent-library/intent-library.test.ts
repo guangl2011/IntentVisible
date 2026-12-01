@@ -31,7 +31,11 @@ import {
   recordedKb,
 } from "../marketing-map/recorded-fixture.js";
 import { DrizzleIntentLibraryStore } from "./store.js";
-import { reassociateEditedRecords, IntentLibraryPipeline } from "./pipeline.js";
+import {
+  reassociateEditedRecords,
+  IntentLibraryPipeline,
+  type IntentLibraryPipelineDeps,
+} from "./pipeline.js";
 import { registerIntentLibraryRoutes } from "./routes.js";
 import {
   RECORDED_EXPANSION_INTENT_COUNT,
@@ -77,7 +81,15 @@ interface TestHarness {
   mapStore: MemoryMapStore;
 }
 
-function makeHarness(overrides?: { blockedMapPipeline?: MarketingMapPipeline }): TestHarness {
+function makeHarness(
+  overrides?: {
+    blockedMapPipeline?: MarketingMapPipeline;
+    /** Scripted T4 enrichment call — defaults to a typed treg failure so
+     * T3-focused tests keep their generated records untouched. */
+    runDemandEnrichment?: IntentLibraryPipelineDeps["runDemandEnrichment"];
+    readVisibilityIntentVoid?: IntentLibraryPipelineDeps["readVisibilityIntentVoid"];
+  },
+): TestHarness {
   const db = migratedDb();
   const store = new DrizzleIntentLibraryStore(db);
   const mapStore = new MemoryMapStore();
@@ -98,6 +110,12 @@ function makeHarness(overrides?: { blockedMapPipeline?: MarketingMapPipeline }):
     store,
     adapter,
     clock: fixedClock,
+    runDemandEnrichment:
+      overrides?.runDemandEnrichment ??
+      (async () => ({ ok: false, reason: "treg_unavailable", detail: "not wired in this test" })),
+    ...(overrides?.readVisibilityIntentVoid !== undefined
+      ? { readVisibilityIntentVoid: overrides.readVisibilityIntentVoid }
+      : {}),
   });
   return { db, store, pipeline, mapPipeline, mapStore };
 }
@@ -150,7 +168,7 @@ function makeApp(harness: TestHarness): FastifyInstance {
 }
 
 describe("IntentLibraryPipeline — the async generation chain", () => {
-  it("runs T2 map then T3 expansion to completion, leaving T4/T5 planned", async () => {
+  it("runs T2 map, T3 expansion, and a typed T4 warning to completion", async () => {
     const { pipeline } = makeHarness();
     const start = await pipeline.start(SHOP);
     expect(start.ok).toBe(true);
@@ -173,9 +191,11 @@ describe("IntentLibraryPipeline — the async generation chain", () => {
       detail: expect.stringContaining(`${RECORDED_EXPANSION_INTENT_COUNT} version(s)`),
     });
     expect(job.records_written).toBe(RECORDED_EXPANSION_INTENT_COUNT);
+    // The harness's scripted enrichment fails typed, so the T4 step
+    // degrades to a warning and the records stay untouched.
     expect(job.steps.find((step) => step.step === "demand_enrichment")).toMatchObject({
-      status: "planned",
-      detail: expect.stringContaining("T4"),
+      status: "warning",
+      detail: expect.stringContaining("treg_unavailable"),
     });
     expect(job.steps.find((step) => step.step === "prompt_generation")).toMatchObject({
       status: "planned",

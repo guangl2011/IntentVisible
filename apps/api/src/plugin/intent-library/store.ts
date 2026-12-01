@@ -25,7 +25,7 @@ import {
 } from "@intentvisible/plugin-schema";
 
 /** Who created a version — the audit trail's change_source. */
-export type IntentLibraryChangeSource = "merchant_edit" | "regeneration";
+export type IntentLibraryChangeSource = "merchant_edit" | "regeneration" | "demand_enrichment";
 
 export interface IntentLibraryAuditEntry {
   shopId: string;
