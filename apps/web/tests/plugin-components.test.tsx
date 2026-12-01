@@ -18,7 +18,7 @@ import { MarketingMapView } from "../src/app/(plugin)/plugin/components/marketin
 import { ProductInventoryView } from "../src/app/(plugin)/plugin/components/products-inventory-view";
 import { SIDEBAR_ITEMS } from "../src/app/(plugin)/plugin/components/plugin-side-nav";
 import { dictionaryFor } from "../src/lib/plugin/i18n/dictionary";
-import type { SiteIntentRunPayload } from "../src/lib/plugin/types";
+import type { MarketingMapResponse, SiteIntentRunPayload } from "../src/lib/plugin/types";
 import { AffiliateVisitsPanel, SettlementPanel } from "../src/app/(plugin)/plugin/components/match-visit-panels";
 import {
   CrawlCoverageCard,
@@ -52,6 +52,7 @@ import {
   MATCH_SETTLED,
   MATCH_WITHHELD,
   MARKETING_MAP,
+  MARKETING_MAP_ENTRY,
   OVERVIEW,
   PRODUCT_INVENTORY,
   SITE_INTENT_RUN,
@@ -445,36 +446,50 @@ describe("small label helpers", () => {
   });
 });
 
-describe("MarketingMapBoard — the three-column board", () => {
+describe("MarketingMapBoard — the core-schema board", () => {
   const t = dictionaryFor("en");
   const renderBoard = (siteIntent: SiteIntentRunPayload | null) =>
     renderToStaticMarkup(<MarketingMapBoard graph={MARKETING_MAP} siteIntent={siteIntent} t={t.marketingMap} st={t.siteIntent} />);
 
-  it("renders the three column headers in reference order and no fourth column", () => {
+  it("renders the two column headers in reference order", () => {
     const html = renderBoard(null);
     expect(html).toContain("User Persona");
     expect(html).toContain("Use Scenario");
-    expect(html).toContain("Search Intent");
-    expect(html).not.toContain("Optimization Unit");
+    expect(html).not.toContain("Search Intent</h3>");
   });
 
-  it("renders the persona, scenario, and intent field lists", () => {
+  it("renders every persona's six fields: archetype plus the five modeled traits", () => {
     const html = renderBoard(null);
-    expect(html).toContain("Core Role");
-    expect(html).toContain("Anxiety");
-    expect(html).toContain("Cognition Level");
-    expect(html).toContain("Key Constraint");
-    expect(html).toContain("Decision Window");
-    expect(html).toContain("Trigger Situation");
-    expect(html).toContain("Core Need");
-    expect(html).toContain("Expected Answer Format");
+    expect(html).toContain("RV boondocker");
+    expect(html).toContain("Demographics");
+    expect(html).toContain("Core Frustration");
+    expect(html).toContain("Cognitive Bias");
+    expect(html).toContain("Decision Trigger");
+    expect(html).toContain("AI Language Fingerprint");
   });
 
-  it("renders no optimization-unit card, status banner, or simulated metrics", () => {
+  it("shows the Assumption chip on uncited traits and no chip on cited ones", () => {
     const html = renderBoard(null);
-    expect(html).not.toContain("mm-card-unit");
-    expect(html).not.toContain("mm-status-banner");
-    expect(html).not.toContain("Visibility");
+    // The RV persona's bias is uncited — exactly one chip on that card; the
+    // emergency persona is fully uncited beyond demographics.
+    expect(html).toContain('data-testid="mm-assumption-chip"');
+    expect(html.match(/mm-assumption-chip/g)?.length).toBe(5);
+  });
+
+  it("offers an evidence button only on cited traits", () => {
+    const html = renderBoard(null);
+    expect(html).toContain('data-testid="mm-evidence-open"');
+    // Uncited traits render no evidence button: the drawer never shows an
+    // empty list for a trait the pipeline flagged assumed.
+    const uncitedRow = html.split("assumes bigger watt-hours")[1]?.split("</div>")[0] ?? "";
+    expect(uncitedRow).not.toContain("mm-evidence-open");
+  });
+
+  it("renders scenario cards with their typed labels, never a product name as the title", () => {
+    const html = renderBoard(null);
+    expect(html).toContain("Daily Pain");
+    expect(html).toContain("Final Shelf Comparison");
+    expect(html).not.toContain("S2000 portable power station");
   });
 
   it("keeps a scenarioless persona visible instead of hiding it", () => {
@@ -482,20 +497,16 @@ describe("MarketingMapBoard — the three-column board", () => {
     expect(html).toContain("Emergency-prep homeowner");
   });
 
-  it("pairs each scenario with its persona and each intent with its scenario", () => {
+  it("groups each scenario under its persona", () => {
     const stacks = groupPersonaStacks(MARKETING_MAP);
     expect(stacks).toHaveLength(2);
     const rv = stacks.find((stack) => stack.persona.persona_id === "persona_rv");
-    expect(rv?.scenarios[0]?.scenario.scenario_id).toBe("scenario_fridge");
-    expect(rv?.scenarios[0]?.intents.map((intent) => intent.intent_id)).toEqual([
-      "intent_fridge_runtime",
-      "intent_whole_home_backup",
-    ]);
+    expect(rv?.scenarios.map((scenario) => scenario.scenario_id)).toEqual(["scenario_fridge", "scenario_shelf"]);
     const bare = stacks.find((stack) => stack.persona.persona_id === "persona_emergency");
     expect(bare?.scenarios).toEqual([]);
   });
 
-  it("renders no match block on intent cards when no match run exists", () => {
+  it("renders no match records when no match run exists", () => {
     const html = renderBoard(null);
     expect(html).not.toContain("intent-matches-");
     expect(html).not.toContain("Matched landing pages");
@@ -528,6 +539,7 @@ describe("MarketingMapBoard — the three-column board", () => {
     expect(html).not.toContain("intent_whole_home_backup");
   });
 });
+
 
 describe("MarketingMapView — page render states", () => {
   const t = dictionaryFor("en");
@@ -562,23 +574,48 @@ describe("MarketingMapView — page render states", () => {
   });
 
   it("renders the generated state: provenance card, Regenerate, board, simulated labeling", () => {
-    const loaded = { ok: true as const, data: { map: MARKETING_MAP, siteIntent: null } };
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP_ENTRY, siteIntent: null } };
     const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain("Regenerate");
     expect(html).toContain('data-testid="marketing-map-board"');
-    expect(html).toContain("generated_from_kb");
-    expect(html).toContain("Phase I simulated");
+    expect(html).toContain("llm_generated");
+    // Provenance names the model that produced the map — never a silent derivation.
+    expect(html).toContain("fixture-model-1");
+  });
+
+  it("marks a stored legacy map and prompts regeneration instead of faking fields", () => {
+    const legacy: MarketingMapResponse = {
+      ...MARKETING_MAP_ENTRY,
+      legacy: true,
+      legacy_schema_version: "marketing-map.v2",
+    };
+    const loaded = { ok: true as const, data: { map: legacy, siteIntent: null } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).toContain('data-testid="marketing-map-legacy"');
+    expect(html).toContain("Regenerate");
+    expect(html).not.toContain('data-testid="marketing-map-board"');
+  });
+
+  it("warns when the map was generated without a product inventory", () => {
+    const noInventory: MarketingMapResponse = {
+      ...MARKETING_MAP_ENTRY,
+      inventory_run_id: null,
+      inventory_version: null,
+    };
+    const loaded = { ok: true as const, data: { map: noInventory, siteIntent: null } };
+    const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
+    expect(html).toContain('data-testid="marketing-map-inventory-missing"');
   });
 
   it("offers the intent↔page match action alongside the map controls", () => {
-    const loaded = { ok: true as const, data: { map: MARKETING_MAP, siteIntent: null } };
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP_ENTRY, siteIntent: null } };
     const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain('data-testid="site-intent-run"');
     expect(html).toContain("Match intents to pages");
   });
 
   it("labels an existing match run with its version, mode, and provenance", () => {
-    const loaded = { ok: true as const, data: { map: MARKETING_MAP, siteIntent: SITE_INTENT_RUN } };
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP_ENTRY, siteIntent: SITE_INTENT_RUN } };
     const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain("Match run v1");
     expect(html).toContain("deterministic");
@@ -595,7 +632,7 @@ describe("MarketingMapView — page render states", () => {
   });
 
   it("carries the narrow-view fallback class on the board", () => {
-    const loaded = { ok: true as const, data: { map: MARKETING_MAP, siteIntent: null } };
+    const loaded = { ok: true as const, data: { map: MARKETING_MAP_ENTRY, siteIntent: null } };
     const html = renderToStaticMarkup(<MarketingMapView loaded={loaded} {...viewProps} t={t} />);
     expect(html).toContain("mm-board");
   });

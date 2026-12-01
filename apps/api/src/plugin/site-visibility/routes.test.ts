@@ -23,6 +23,7 @@ import {
   TestQueue,
   testClock,
   testGraph,
+  testPromptSet,
 } from "./fixtures.js";
 import type { PluginReadStore } from "../store.js";
 
@@ -48,6 +49,10 @@ async function makeApp(treg: FakeTreg): Promise<{
 }> {
   const app = Fastify();
   const promptSetStore = new MemoryPromptSetStore();
+  // T2 state: prompt-set generation fails typed until T5, so the recorded
+  // static set is seeded — the run/report loop exercises the read and
+  // monitoring surfaces over it.
+  await promptSetStore.save(testPromptSet());
   const runStore = new MemoryRunStore();
   const queue = new TestQueue();
   const deps: VisibilityDeps = {
@@ -56,7 +61,7 @@ async function makeApp(treg: FakeTreg): Promise<{
       promptSetStore,
       readMarketingMap: async (shopId) =>
         shopId === SHOP
-          ? { id: "mm_demo", version: 1, graph: testGraph() }
+          ? { id: "mm_demo", version: 1, map: { kind: "core" as const, graph: testGraph() } }
           : null,
       clock: testClock,
     }),
@@ -120,27 +125,16 @@ describe("site-visibility routes", () => {
     expect(empty.statusCode).toBe(404);
     expect(empty.json().error.reason).toBe("not_found");
 
-    // Generate → 200 with the versioned prompt set.
+    // Generate → typed failure: the PSI map's intent topics are not
+    // scenario-bound, so prompt generation fails until the intent library
+    // generation (T5). The recorded set seeded above backs the loop.
     const generate = await app.inject({
       method: "POST",
       url: "/v1/plugin/visibility/prompts/generate",
       payload: { shop_id: SHOP, brand: BRAND, competitors: COMPETITORS, language: "en" },
     });
-    expect(generate.statusCode).toBe(200);
-    const generateBody = generate.json();
-    expect(generateBody.generated).toBe(true);
-    expect(generateBody.provenance).toBe("generated_from_kb");
-    expect(generateBody.prompt_set.prompts).toHaveLength(10);
-
-    // Idempotent regenerate → generated false, same set version.
-    const regenerate = await app.inject({
-      method: "POST",
-      url: "/v1/plugin/visibility/prompts/generate",
-      payload: { shop_id: SHOP, brand: BRAND, competitors: COMPETITORS, language: "en" },
-    });
-    expect(regenerate.statusCode).toBe(200);
-    expect(regenerate.json().generated).toBe(false);
-    expect(regenerate.json().prompt_set.version).toBe(1);
+    expect(generate.statusCode).toBe(400);
+    expect(generate.json()).toMatchObject({ error: { reason: "intents_empty" } });
 
     // Start a monitoring run → 202 async job, status queued.
     const start = await app.inject({
@@ -198,11 +192,6 @@ describe("site-visibility routes", () => {
 
   it("rejects a second run while the first is queued with a typed 409", async () => {
     const { app, queue } = await makeApp(new FakeTreg());
-    await app.inject({
-      method: "POST",
-      url: "/v1/plugin/visibility/prompts/generate",
-      payload: { shop_id: SHOP, brand: BRAND, competitors: COMPETITORS },
-    });
     const first = await app.inject({
       method: "POST",
       url: "/v1/plugin/visibility/run",
@@ -222,11 +211,6 @@ describe("site-visibility routes", () => {
 
   it("rejects an out-of-range attempts value with a typed 400", async () => {
     const { app } = await makeApp(new FakeTreg());
-    await app.inject({
-      method: "POST",
-      url: "/v1/plugin/visibility/prompts/generate",
-      payload: { shop_id: SHOP, brand: BRAND, competitors: COMPETITORS },
-    });
     const response = await app.inject({
       method: "POST",
       url: "/v1/plugin/visibility/run",

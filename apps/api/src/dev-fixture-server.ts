@@ -34,6 +34,7 @@ import { TregDataForSeoClient, TregAiSearchClient } from "@intentvisible/plugin-
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
 import { MarketingMapPipeline } from "./plugin/marketing-map/pipeline.js";
 import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
+import { recordedAdapter } from "./plugin/marketing-map/recorded-fixture.js";
 import {
   VisibilityPromptsPipeline,
   VisibilityRunPipeline,
@@ -274,6 +275,18 @@ async function main(): Promise<void> {
   const marketingMapPipeline = new MarketingMapPipeline({
     mapStore: marketingMapStore,
     readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
+    readProductInventory: (shopId) => productInventoryStore.latest(shopId),
+    // Adapter policy on the fixture surface: real provider when the
+    // runtime secret is present; otherwise the recorded Stage A fixture
+    // replay — no network, deterministic graphs for demo/e2e. Live
+    // (non-fixture) deployments never use this server.
+    adapter: kbProvider?.ok
+      ? new FetchChatAdapter({
+          baseUrl: kbProvider.config.baseUrl,
+          apiKey: kbProvider.config.apiKey,
+          model: kbProvider.config.model,
+        })
+      : recordedAdapter(),
     clock,
   });
 

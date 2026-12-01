@@ -55,8 +55,11 @@ function loadInventoryData(shopId: string): Promise<LoadResult<ProductsData>> {
         }),
       ]);
       const intentNames: Record<string, string> = {};
-      for (const intent of mapRead === null ? [] : mapRead.payload.map.intents) {
-        intentNames[intent.intent_id] = intent.name;
+      // Current maps' intent topics are unmodeled (empty) until measured
+      // gap inputs exist — absent names are never invented; the match
+      // surfaces then fall back to the record's own intent id.
+      for (const topic of mapRead === null ? [] : (mapRead.payload.map.intent_topics ?? [])) {
+        intentNames[topic.intent_id] = topic.intent_name;
       }
       return { inventory: read.payload, siteIntent: matchRead === null ? null : matchRead.payload.run, intentNames };
     } catch (error) {

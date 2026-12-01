@@ -5,11 +5,16 @@
  * } }), structural tenant scoping, and provenance on every response.
  *
  * Routes:
- *   POST /v1/plugin/marketing-map/generate  → 200 { map, regenerated }
- *   GET   /v1/plugin/marketing-map          → 200 { map } | 404 not_found
+ *   POST /v1/plugin/marketing-map/generate
+ *     → 200 { map, regenerated, model, warnings }
+ *     → 409 kb_missing | 502 llm_unavailable | 502 llm_invalid_output
+ *     → 422 evidence_insufficient (the surviving map rides the body —
+ *       never padded)
+ *   GET   /v1/plugin/marketing-map
+ *     → 200 { map, legacy } | 404 not_found
  *
- * Generation is synchronous (a deterministic derivation over the KB —
- * no crawl, no LLM pass), so there is no job id here; failures are typed.
+ * Generation runs intent-engine's KB-adapted Stage A modeling through the
+ * LLM adapter; failures are typed, never swallowed.
  */
 
 import { z } from "zod";
@@ -24,9 +29,25 @@ export interface MarketingMapDeps {
   pipeline: MarketingMapPipeline;
 }
 
-type MarketingMapErrorReason = "invalid_request" | "not_found" | "kb_missing" | "kb_empty";
+type MarketingMapErrorReason =
+  | "invalid_request"
+  | "not_found"
+  | "kb_missing"
+  | "llm_unavailable"
+  | "llm_invalid_output"
+  | "evidence_insufficient";
 
 type MarketingMapErrorBody = { error: { reason: MarketingMapErrorReason; detail: string } };
+
+const ERROR_STATUS: Record<
+  Exclude<MarketingMapErrorReason, "invalid_request" | "not_found">,
+  number
+> = {
+  kb_missing: 409,
+  llm_unavailable: 502,
+  llm_invalid_output: 502,
+  evidence_insufficient: 422,
+};
 
 function fail(
   reply: FastifyReply,
@@ -69,13 +90,35 @@ export function registerMarketingMapRoutes(app: FastifyInstance, deps: Marketing
     }
     const outcome = await deps.pipeline.generate(shop.shopId);
     if (!outcome.ok) {
-      return fail(reply, 409, outcome.reason, outcome.detail);
+      if (outcome.reason === "evidence_insufficient") {
+        void reply.code(ERROR_STATUS.evidence_insufficient);
+        return { error: { reason: outcome.reason, detail: outcome.detail }, map: outcome.map ?? null };
+      }
+      return fail(reply, ERROR_STATUS[outcome.reason], outcome.reason, outcome.detail);
+    }
+    const insufficient = outcome.warnings.find((warning) => warning.reason === "evidence_insufficient");
+    if (insufficient !== undefined) {
+      // Below the persona floor: 422 with what survived — never padded,
+      // and the map is stored so the merchant sees the real state.
+      void reply.code(ERROR_STATUS.evidence_insufficient);
+      return {
+        error: { reason: "evidence_insufficient", detail: insufficient.detail },
+        shop_id: shop.shopId,
+        version: outcome.map.graph_version,
+        provenance: "llm_generated",
+        model: outcome.model,
+        regenerated: outcome.regenerated,
+        warnings: outcome.warnings,
+        map: outcome.map,
+      };
     }
     return await reply.send({
       shop_id: shop.shopId,
+      version: outcome.map.graph_version,
+      provenance: "llm_generated",
+      model: outcome.model,
       regenerated: outcome.regenerated,
-      provenance: outcome.map.provenance,
-      data_mode: outcome.map.data_mode,
+      warnings: outcome.warnings,
       map: outcome.map,
     });
   });
@@ -89,8 +132,8 @@ export function registerMarketingMapRoutes(app: FastifyInstance, deps: Marketing
     if (!shop) {
       return fail(reply, 404, "not_found", `unknown shop id ${query.data.shop_id}`);
     }
-    const map = await deps.pipeline.current(shop.shopId);
-    if (map === null) {
+    const entry = await deps.pipeline.current(shop.shopId);
+    if (entry === null) {
       return fail(
         reply,
         404,
@@ -98,11 +141,29 @@ export function registerMarketingMapRoutes(app: FastifyInstance, deps: Marketing
         "no marketing map for this shop yet — generate one from the brand knowledge base",
       );
     }
+    const source =
+      entry.map.kind === "core"
+        ? {
+            legacy: false,
+            legacy_schema_version: null,
+            map: entry.map.graph,
+          }
+        : {
+            // A stored pre-T2 map: marked legacy, raw payload preserved —
+            // the board prompts regeneration instead of faking fields.
+            legacy: true,
+            legacy_schema_version: entry.map.storedSchemaVersion,
+            map: entry.map.raw,
+          };
     return await reply.send({
       shop_id: shop.shopId,
-      provenance: map.provenance,
-      data_mode: map.data_mode,
-      map,
+      version: entry.version,
+      provenance: entry.provenance,
+      kb_id: entry.kbId,
+      kb_version: entry.kbVersion,
+      inventory_run_id: entry.inventoryRunId,
+      inventory_version: entry.inventoryVersion,
+      ...source,
     });
   });
 }

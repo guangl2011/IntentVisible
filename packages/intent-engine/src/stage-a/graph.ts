@@ -61,6 +61,18 @@ export interface StageAGraphParts {
   scoredTopics: ScoredTopicParts[];
 }
 
+/** The entity + persona parts both Stage A variants assemble from (crawl path and KB path). */
+interface GraphCoreParts {
+  brandId: string;
+  brandName: string;
+  graphVersion: number;
+  generatedAt: string;
+  entityModel: string;
+  modelingModel: string;
+  entity: Pick<ResolvedEntity, "business_model" | "value_proposition" | "moats" | "competitors">;
+  personas: ModeledPersona[];
+}
+
 export type MarketingGraph = z.output<typeof MarketingGraphSchema>;
 
 /**
@@ -73,6 +85,75 @@ export type MarketingGraph = z.output<typeof MarketingGraphSchema>;
 export function buildMarketingGraph(parts: StageAGraphParts): {
   graph: MarketingGraph;
   dropped: StageADropEvent[];
+} {
+  const { dropped, competitors, personas, scenarios } = assembleGraphCore(parts);
+  const modelingProvenance = { source: parts.modelingModel, retrieved_at: parts.generatedAt };
+
+  // --- intent topics: three raw dimensions + the derived tier ---
+  const usedIntentIds = new Set<string>();
+  const intentTopics: MarketingGraph["intent_topics"] = parts.scoredTopics.map((scored) => {
+    const { topic, volume } = scored;
+    const priority = derivePriorityTier({
+      volume_tier: volume.tier,
+      fit_score: topic.fit.score,
+      void_rate_pct: parts.spotCheck.void_rate_pct,
+    });
+    return {
+      intent_id: freshStableId("int", topic.intent_name, usedIntentIds),
+      intent_name: topic.intent_name,
+      buyer_stage: topic.buyer_stage,
+      intent_category: topic.intent_category,
+      volume,
+      fit: {
+        score: topic.fit.score,
+        ...(topic.fit.mismatch_reason === undefined
+          ? {}
+          : { mismatch_reason: topic.fit.mismatch_reason }),
+        data_mode: "llm_estimated",
+        provenance: modelingProvenance,
+      },
+      gap: {
+        void_rate_pct: parts.spotCheck.void_rate_pct,
+        data_mode: "llm_simulated",
+        provenance: { source: parts.spotCheck.platform, retrieved_at: parts.generatedAt },
+      },
+      priority,
+      evidence_urls: topic.evidence_urls,
+    };
+  });
+
+  const provenance = { source: parts.entityModel, retrieved_at: parts.generatedAt };
+  const graph = MarketingGraphSchema.parse({
+    schema_version: STAGE_A_SCHEMA_VERSION,
+    graph_id: `graph_${slugify(parts.brandName) || "unnamed"}`,
+    graph_version: parts.graphVersion,
+    brand_id: parts.brandId,
+    business_model: parts.entity.business_model,
+    value_proposition: parts.entity.value_proposition,
+    moats: parts.entity.moats,
+    competitors,
+    personas,
+    scenarios,
+    intent_topics: intentTopics,
+    data_mode: "llm_estimated",
+    provenance,
+    generated_at: parts.generatedAt,
+  });
+
+  return { graph, dropped };
+}
+
+/**
+ * The persona/scenario/competitor assembly shared by the crawl-path
+ * builder above and the KB-path builder below — one minting order, one
+ * competitor dedup, one set of drop events, so both paths produce
+ * identically shaped graphs.
+ */
+function assembleGraphCore(parts: GraphCoreParts): {
+  dropped: StageADropEvent[];
+  competitors: MarketingGraph["competitors"];
+  personas: MarketingGraph["personas"];
+  scenarios: MarketingGraph["scenarios"];
 } {
   const dropped: StageADropEvent[] = [];
   const provenance = { source: parts.entityModel, retrieved_at: parts.generatedAt };
@@ -165,55 +246,58 @@ export function buildMarketingGraph(parts: StageAGraphParts): {
     });
   }
 
-  // --- intent topics: three raw dimensions + the derived tier ---
-  const usedIntentIds = new Set<string>();
-  const intentTopics: MarketingGraph["intent_topics"] = parts.scoredTopics.map((scored) => {
-    const { topic, volume } = scored;
-    const priority = derivePriorityTier({
-      volume_tier: volume.tier,
-      fit_score: topic.fit.score,
-      void_rate_pct: parts.spotCheck.void_rate_pct,
+  return { dropped, competitors, personas, scenarios };
+}
+
+/** Parts for the KB-adapted builder — no spot check, no scored topics (T2 runs A.1+A.2 only). */
+export interface KbGraphParts {
+  brandId: string;
+  brandName: string;
+  graphVersion: number;
+  generatedAt: string;
+  entityModel: string;
+  modelingModel: string;
+  entity: ResolvedEntity;
+  personas: ModeledPersona[];
+}
+
+/**
+ * Assembles the Marketing Graph for the KB-adapted plugin flow
+ * (stage-a/kb.ts): personas + scenarios + the resolved entity, with an
+ * EMPTY intent-topic set — a graph topic requires a gap measurement and a
+ * derived priority, and neither exists at the modeling step. A graph that
+ * does not satisfy the v2 schema cannot leave (graph_invalid).
+ */
+export function buildKbMarketingGraph(parts: KbGraphParts): {
+  ok: true; graph: MarketingGraph; dropped: StageADropEvent[];
+} | { ok: false; detail: string } {
+  // assembleGraphCore's dedup/normalization can drop events (competitor
+  // dedup) — surfaced to the caller, never silenced.
+  const { dropped, competitors, personas, scenarios } = assembleGraphCore(parts);
+  const modelingProvenance = { source: parts.modelingModel, retrieved_at: parts.generatedAt };
+
+  try {
+    const graph = MarketingGraphSchema.parse({
+      schema_version: STAGE_A_SCHEMA_VERSION,
+      graph_id: `graph_${slugify(parts.brandName) || "unnamed"}`,
+      graph_version: parts.graphVersion,
+      brand_id: parts.brandId,
+      business_model: parts.entity.business_model,
+      value_proposition: parts.entity.value_proposition,
+      moats: parts.entity.moats,
+      competitors,
+      personas,
+      scenarios,
+      intent_topics: [],
+      data_mode: "llm_estimated",
+      provenance: modelingProvenance,
+      generated_at: parts.generatedAt,
     });
+    return { ok: true, graph, dropped };
+  } catch (error) {
     return {
-      intent_id: freshStableId("int", topic.intent_name, usedIntentIds),
-      intent_name: topic.intent_name,
-      buyer_stage: topic.buyer_stage,
-      intent_category: topic.intent_category,
-      volume,
-      fit: {
-        score: topic.fit.score,
-        ...(topic.fit.mismatch_reason === undefined
-          ? {}
-          : { mismatch_reason: topic.fit.mismatch_reason }),
-        data_mode: "llm_estimated",
-        provenance: modelingProvenance,
-      },
-      gap: {
-        void_rate_pct: parts.spotCheck.void_rate_pct,
-        data_mode: "llm_simulated",
-        provenance: { source: parts.spotCheck.platform, retrieved_at: parts.generatedAt },
-      },
-      priority,
-      evidence_urls: topic.evidence_urls,
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
     };
-  });
-
-  const graph = MarketingGraphSchema.parse({
-    schema_version: STAGE_A_SCHEMA_VERSION,
-    graph_id: `graph_${slugify(parts.brandName) || "unnamed"}`,
-    graph_version: parts.graphVersion,
-    brand_id: parts.brandId,
-    business_model: parts.entity.business_model,
-    value_proposition: parts.entity.value_proposition,
-    moats: parts.entity.moats,
-    competitors,
-    personas,
-    scenarios,
-    intent_topics: intentTopics,
-    data_mode: "llm_estimated",
-    provenance,
-    generated_at: parts.generatedAt,
-  });
-
-  return { graph, dropped };
+  }
 }

@@ -231,70 +231,100 @@ export interface AuditPayload {
 }
 
 /**
- * Marketing Map wire shapes — mirrors apps/api/src/plugin/marketing-map/
- * graph.ts (the API app is the source of truth; web must not import from
- * it). Node fields the KB cannot support are Phase I simulated; the UI
- * labels them simulated and never presents them as measurements.
+ * Marketing Map wire shapes — mirror apps/api/src/plugin/marketing-map/
+ * graph.ts + routes.ts (the API app is the source of truth; web must not
+ * import from it). The map is the core-schema MarketingGraph: every
+ * modeled claim is a trait carrying evidence URLs or an explicit
+ * assumption mark — never a silent derivation.
  */
 
-export interface MarketingMapPersonaNode {
-  persona_id: string;
-  name: string;
-  core_role: string;
-  anxiety?: string;
-  primary_focus?: string;
-  cognition_level?: string;
-  price_sensitivity?: string;
-  data_mode: "llm_simulated";
-  provenance: "generated_from_kb";
+/** One evidence-or-assumption trait — the shape every modeled claim shares. */
+export interface MarketingMapTraitPayload {
+  text: string;
+  evidence_urls: string[];
+  assumption: boolean;
 }
 
-export interface MarketingMapScenarioNode {
+export interface MarketingMapProvenancePayload {
+  source: string;
+  retrieved_at: string;
+}
+
+/** Persona record (core-schema PersonaRecordSchema) — archetype plus the five modeled fields. */
+export interface MarketingMapPersonaPayload {
+  schema_version: string;
+  persona_id: string;
+  brand_id: string;
+  archetype: string;
+  demographics: MarketingMapTraitPayload;
+  core_frustrations: MarketingMapTraitPayload[];
+  cognitive_biases: MarketingMapTraitPayload[];
+  decision_triggers: MarketingMapTraitPayload[];
+  ai_language_fingerprint: MarketingMapTraitPayload;
+  data_mode: string;
+  provenance: MarketingMapProvenancePayload;
+  generated_at?: string;
+}
+
+export type ScenarioTypePayload = "daily_pain" | "acute_trigger" | "final_shelf_comparison";
+
+/** Scenario record (core-schema ScenarioRecordSchema) — an edge from a persona. */
+export interface MarketingMapScenarioPayload {
+  schema_version: string;
   scenario_id: string;
   persona_id: string;
-  name: string;
-  key_constraint?: string;
-  decision_window?: string;
-  use_environment?: string;
-  trigger_situation?: string;
-  data_mode: "llm_simulated";
-  provenance: "generated_from_kb";
+  brand_id: string;
+  scenario_type: ScenarioTypePayload;
+  description: MarketingMapTraitPayload;
+  data_mode: string;
+  provenance: MarketingMapProvenancePayload;
+  generated_at?: string;
 }
 
-export interface MarketingMapIntentNode {
-  intent_id: string;
-  scenario_id: string;
-  name: string;
-  core_need: string;
-  intent_type?: string;
-  purchase_intent?: string;
-  implicit_comparison?: string;
-  expected_answer_format?: string;
-  data_mode: "llm_simulated";
-  provenance: "generated_from_kb";
-}
-
+/** The board renders personas + scenarios; topics/competitors ride the graph for completeness. */
 export interface MarketingMapGraphPayload {
   schema_version: string;
-  shop_id: string;
-  kb_id: string;
-  kb_version: number;
-  map_version: number;
-  provenance: "generated_from_kb";
-  data_mode: "llm_simulated";
-  generated_at: string;
-  personas: MarketingMapPersonaNode[];
-  scenarios: MarketingMapScenarioNode[];
-  intents: MarketingMapIntentNode[];
+  graph_id: string;
+  graph_version: number;
+  brand_id: string;
+  business_model: string;
+  value_proposition: MarketingMapTraitPayload;
+  moats: MarketingMapTraitPayload[];
+  personas: MarketingMapPersonaPayload[];
+  scenarios: MarketingMapScenarioPayload[];
+  /** Intent topics are not scenario-bound and stay empty until measured gap inputs exist (Stage A.3/A.4). */
+  intent_topics?: Array<{ intent_id: string; intent_name: string }>;
+  data_mode: string;
+  provenance: MarketingMapProvenancePayload;
+  generated_at?: string;
 }
 
+/** The GET /v1/plugin/marketing-map envelope. A stored pre-T2 map rides as
+ * legacy:true with its raw payload untouched — the board prompts
+ * regeneration instead of faking fields. */
 export interface MarketingMapResponse {
   shop_id: string;
-  provenance: "generated_from_kb";
-  data_mode: RunDataMode;
+  version: number;
+  provenance: string;
+  kb_id: string;
+  kb_version: number;
+  inventory_run_id: string | null;
+  inventory_version: number | null;
+  legacy: boolean;
+  legacy_schema_version: string | null;
   map: MarketingMapGraphPayload;
 }
 
+/** The POST /v1/plugin/marketing-map/generate response — model id and warnings ride the body. */
+export interface MarketingMapGenerateResponse {
+  shop_id: string;
+  version: number;
+  provenance: "llm_generated";
+  model: string;
+  regenerated: boolean;
+  warnings: Array<{ reason: string; detail: string }>;
+  map: MarketingMapGraphPayload;
+}
 /** One classified landing page in a persisted product-inventory run. */
 export interface ProductInventoryPagePayload {
   url: string;
@@ -332,8 +362,9 @@ export interface SiteIntentPageMatchPayload {
 /** One search intent's match record — matched pages or the explicit unmatched state. */
 export interface SiteIntentRecordPayload {
   intent_id: string;
-  scenario_id: string;
-  persona_id: string;
+  /** The PSI map's intent topics are not scenario-bound — both null on current maps, never a fabricated id. */
+  scenario_id: string | null;
+  persona_id: string | null;
   status: "matched" | "unmatched";
   matches: SiteIntentPageMatchPayload[];
 }

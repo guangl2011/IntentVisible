@@ -17,15 +17,15 @@
 
 | Prompt ID | Funnel Stage | Prompt | Target Intent |
 |---|---|---|---|
-| vp_5c2291e17c21 | Category Discovery | I'm trying to figure out a portable power station for van life — under $1000 and under 20 kg, buying within two weeks. What are the best options out there, and what should I look for beyond the price tag? | intent_discover |
-| vp_5ccba9e7f7ba | Use-Case & Scenario | planning a week of national-park camping with a laptop and a fridge. I need a portable power station for van life — under $1000 and under 20 kg, buying within two weeks — which option would actually work for me, and why? | intent_discover |
-| vp_ebacdb3de427 | Use-Case & Scenario | My situation: planning a week of national-park camping with a laptop and a fridge. Budget and constraints: under $1000 and under 20 kg. What should I pick to handle a portable power station for van life without overpaying? | intent_discover |
-| vp_e2643cc58257 | Head-to-Head Comparison | VoltWay vs its main competitors for a portable power station for van life — under $1000 and under 20 kg, buying within two weeks — compare them head to head and tell me which one you'd choose and why. | intent_discover |
+| vp_62db3a3b9b78 | Category Discovery | I'm trying to figure out portable power stations for van life. What are the best options out there, and what should I look for beyond the price tag? | intent_discover |
+| vp_05766bc6a09c | Use-Case & Scenario | Planning a week of national-park camping with a laptop and a fridge. I need a portable power station for van life — which option would actually work for me, and why? | intent_discover |
+| vp_0c0988a587ef | Use-Case & Scenario | My situation: a week of national-park camping with a laptop and a fridge. Budget and constraints: not fixed yet. What should I pick to handle a portable power station for van life without overpaying? | intent_discover |
+| vp_c76169d75ac1 | Head-to-Head Comparison | VoltWay vs its main competitors for a portable power station for van life — compare them head to head and tell me which one you'd choose and why. | intent_discover |
 | vp_29d9b032d844 | Trust/Support/Purchase Validation | Is VoltWay actually reliable for a portable power station for van life? Before I buy, are there any real complaints about support, warranty, or post-purchase experience I should know about? | intent_discover |
-| vp_85814cd55f68 | Category Discovery | I'm trying to figure out the longest-lasting fast-charging portable power station — under $1000 and under 20 kg, buying within two weeks. What are the best options out there, and what should I look for beyond the price tag? | intent_compare |
-| vp_edb7235b86c7 | Use-Case & Scenario | planning a week of national-park camping with a laptop and a fridge. I need the longest-lasting fast-charging portable power station — under $1000 and under 20 kg, buying within two weeks — which option would actually work for me, and why? | intent_compare |
-| vp_a402938131a2 | Use-Case & Scenario | My situation: planning a week of national-park camping with a laptop and a fridge. Budget and constraints: under $1000 and under 20 kg. What should I pick to handle the longest-lasting fast-charging portable power station without overpaying? | intent_compare |
-| vp_33a3d86d72c7 | Head-to-Head Comparison | VoltWay vs its main competitors for the longest-lasting fast-charging portable power station — under $1000 and under 20 kg, buying within two weeks — compare them head to head and tell me which one you'd choose and why. | intent_compare |
+| vp_36990d2023f2 | Category Discovery | I'm trying to figure out the longest-lasting fast-charging portable power station. What are the best options out there, and what should I look for beyond the price tag? | intent_compare |
+| vp_beb0dbed1343 | Use-Case & Scenario | Planning a week of national-park camping with a laptop and a fridge. I need the longest-lasting fast-charging portable power station — which option would actually work for me, and why? | intent_compare |
+| vp_85e12cb653fc | Use-Case & Scenario | My situation: a week of national-park camping with a laptop and a fridge. Budget and constraints: not fixed yet. What should I pick to handle the longest-lasting fast-charging portable power station without overpaying? | intent_compare |
+| vp_cb0134c86eb8 | Head-to-Head Comparison | VoltWay vs its main competitors for the longest-lasting fast-charging portable power station — compare them head to head and tell me which one you'd choose and why. | intent_compare |
 | vp_d804180250d7 | Trust/Support/Purchase Validation | Is VoltWay actually reliable for the longest-lasting fast-charging portable power station? Before I buy, are there any real complaints about support, warranty, or post-purchase experience I should know about? | intent_compare |
 
 ## Visibility Tracking
@@ -52,44 +52,44 @@
 
 | Prompt ID | Engine | Attempt | Mentioned (Y/N) | Rank (0–3) | Sentiment | Cited URLs | Competitors Mentioned |
 |---|---|---|---|---|---|---|---|
-| vp_5c2291e17c21 | chatgpt_search | 1 | N | 0 | — | https://outdoorlab.example/best-power-stations | — |
-| vp_5c2291e17c21 | chatgpt_search | 2 | N | 0 | — | https://outdoorlab.example/best-power-stations | — |
-| vp_5ccba9e7f7ba | chatgpt_search | 1 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
-| vp_5ccba9e7f7ba | chatgpt_search | 2 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
-| vp_ebacdb3de427 | chatgpt_search | 1 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
-| vp_ebacdb3de427 | chatgpt_search | 2 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
-| vp_e2643cc58257 | chatgpt_search | 1 | Y | 3 | positive | https://outdoorlab.example/comparison, https://voltway.com/spec | EcoFlow, Bluetti |
-| vp_e2643cc58257 | chatgpt_search | 2 | Y | 3 | positive | https://outdoorlab.example/comparison, https://voltway.com/spec | EcoFlow, Bluetti |
+| vp_62db3a3b9b78 | chatgpt_search | 1 | N | 0 | — | https://outdoorlab.example/best-power-stations | — |
+| vp_62db3a3b9b78 | chatgpt_search | 2 | N | 0 | — | https://outdoorlab.example/best-power-stations | — |
+| vp_05766bc6a09c | chatgpt_search | 1 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
+| vp_05766bc6a09c | chatgpt_search | 2 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
+| vp_0c0988a587ef | chatgpt_search | 1 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
+| vp_0c0988a587ef | chatgpt_search | 2 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
+| vp_c76169d75ac1 | chatgpt_search | 1 | Y | 3 | positive | https://outdoorlab.example/comparison, https://voltway.com/spec | EcoFlow, Bluetti |
+| vp_c76169d75ac1 | chatgpt_search | 2 | Y | 3 | positive | https://outdoorlab.example/comparison, https://voltway.com/spec | EcoFlow, Bluetti |
 | vp_29d9b032d844 | chatgpt_search | 1 | Y | 3 | neutral | https://forum.example/thread | — |
 | vp_29d9b032d844 | chatgpt_search | 2 | Y | 3 | neutral | https://forum.example/thread | — |
-| vp_85814cd55f68 | chatgpt_search | 1 | N | 0 | — | https://outdoorlab.example/best-power-stations | — |
-| vp_85814cd55f68 | chatgpt_search | 2 | N | 0 | — | https://outdoorlab.example/best-power-stations | — |
-| vp_edb7235b86c7 | chatgpt_search | 1 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
-| vp_edb7235b86c7 | chatgpt_search | 2 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
-| vp_a402938131a2 | chatgpt_search | 1 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
-| vp_a402938131a2 | chatgpt_search | 2 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
-| vp_33a3d86d72c7 | chatgpt_search | 1 | Y | 3 | positive | https://outdoorlab.example/comparison, https://voltway.com/spec | EcoFlow, Bluetti |
-| vp_33a3d86d72c7 | chatgpt_search | 2 | Y | 3 | positive | https://outdoorlab.example/comparison, https://voltway.com/spec | EcoFlow, Bluetti |
+| vp_36990d2023f2 | chatgpt_search | 1 | N | 0 | — | https://outdoorlab.example/best-power-stations | — |
+| vp_36990d2023f2 | chatgpt_search | 2 | N | 0 | — | https://outdoorlab.example/best-power-stations | — |
+| vp_beb0dbed1343 | chatgpt_search | 1 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
+| vp_beb0dbed1343 | chatgpt_search | 2 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
+| vp_85e12cb653fc | chatgpt_search | 1 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
+| vp_85e12cb653fc | chatgpt_search | 2 | Y | 2 | positive | https://voltway.com/vanlife-guide | EcoFlow |
+| vp_cb0134c86eb8 | chatgpt_search | 1 | Y | 3 | positive | https://outdoorlab.example/comparison, https://voltway.com/spec | EcoFlow, Bluetti |
+| vp_cb0134c86eb8 | chatgpt_search | 2 | Y | 3 | positive | https://outdoorlab.example/comparison, https://voltway.com/spec | EcoFlow, Bluetti |
 | vp_d804180250d7 | chatgpt_search | 1 | Y | 3 | neutral | https://forum.example/thread | — |
 | vp_d804180250d7 | chatgpt_search | 2 | Y | 3 | neutral | https://forum.example/thread | — |
-| vp_5c2291e17c21 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_5c2291e17c21 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_5ccba9e7f7ba | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_5ccba9e7f7ba | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_ebacdb3de427 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_ebacdb3de427 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_e2643cc58257 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_e2643cc58257 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_62db3a3b9b78 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_62db3a3b9b78 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_05766bc6a09c | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_05766bc6a09c | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_0c0988a587ef | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_0c0988a587ef | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_c76169d75ac1 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_c76169d75ac1 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
 | vp_29d9b032d844 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
 | vp_29d9b032d844 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_85814cd55f68 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_85814cd55f68 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_edb7235b86c7 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_edb7235b86c7 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_a402938131a2 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_a402938131a2 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_33a3d86d72c7 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
-| vp_33a3d86d72c7 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_36990d2023f2 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_36990d2023f2 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_beb0dbed1343 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_beb0dbed1343 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_85e12cb653fc | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_85e12cb653fc | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_cb0134c86eb8 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
+| vp_cb0134c86eb8 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
 | vp_d804180250d7 | gemini | 1 | no_data | — | — | — | treg rate-limited: quota exhausted |
 | vp_d804180250d7 | gemini | 2 | no_data | — | — | — | treg rate-limited: quota exhausted |
 

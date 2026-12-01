@@ -63,6 +63,18 @@ export {
   type StageAProfiles,
 } from "./stage-a/modeling.js";
 export {
+  type KbEvidenceInput,
+  type KbStageADeps,
+  type KbStageAFailureReason,
+  type KbStageAInput,
+  type KbStageAOutcome,
+  extractKbUrls,
+  kbEvidenceRegistry,
+  runKbStageA,
+  serializeKbEvidence,
+} from "./stage-a/kb.js";
+export { buildKbMarketingGraph, type KbGraphParts } from "./stage-a/graph.js";
+export {
   ModelOutputError,
   StageAFailure,
   completeAndParse,

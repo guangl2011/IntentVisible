@@ -4,6 +4,7 @@ import type {
   BuyerIntentPayload,
   CommissionLedgerPayload,
   MarketingMapGraphPayload,
+  MarketingMapResponse,
   MatchPayload,
   OverviewPayload,
   ProductInventoryPayload,
@@ -404,78 +405,142 @@ export const COMMISSION: CommissionLedgerPayload = {
 
 /**
  * Marketing Map graph — mirrors the shape apps/api serves from
- * marketing_map storage: one full persona chain (scenario → intent)
- * plus a bare persona.
+/**
+ * Marketing Map graph — mirrors the core-schema MarketingGraph the API
+ * serves from marketing_map storage: two personas (one with a full
+ * scenario set, one bare), every trait evidence-or-assumption.
  */
 export const MARKETING_MAP: MarketingMapGraphPayload = {
-  schema_version: "marketing-map.v2",
-  shop_id: "shop_solix_demo",
-  kb_id: "kb_01",
-  kb_version: 3,
-  map_version: 2,
-  provenance: "generated_from_kb",
-  data_mode: "llm_simulated",
-  generated_at: "2026-11-29T12:00:00.000Z",
+  schema_version: "intent-schema.v2",
+  graph_id: "graph_solix_demo",
+  graph_version: 2,
+  brand_id: "brand_solix",
+  business_model: "dtc",
+  value_proposition: {
+    text: "Portable power stations sized for 10+ hours of compressor cycling.",
+    evidence_urls: ["https://solix-demo.example.com/pages/about"],
+    assumption: false,
+  },
+  moats: [
+    {
+      text: "Verified capacity and runtime math, not marketing watt-hours.",
+      evidence_urls: ["https://solix-demo.example.com/pages/about"],
+      assumption: false,
+    },
+  ],
   personas: [
     {
+      schema_version: "intent-schema.v2",
       persona_id: "persona_rv",
-      name: "RV boondocker",
-      core_role: "Runs appliances off a portable power station while camping off-grid",
-      anxiety: "Running out of power mid-trip with no recharge option",
-      primary_focus: "Capacity and recharge flexibility",
-      cognition_level: "Researcher — compares specs across reviews",
-      price_sensitivity: "Mid — pays for verified capacity",
-      data_mode: "llm_simulated",
-      provenance: "generated_from_kb",
+      brand_id: "brand_solix",
+      archetype: "RV boondocker",
+      demographics: {
+        text: "Boondocks in an RV for weeks at a time",
+        evidence_urls: ["https://solix-demo.example.com/pages/about"],
+        assumption: false,
+      },
+      core_frustrations: [
+        {
+          text: "advertised runtime never survives a real 12V fridge overnight",
+          evidence_urls: ["https://solix-demo.example.com/pages/faq"],
+          assumption: false,
+        },
+      ],
+      cognitive_biases: [
+        { text: "assumes bigger watt-hours always mean longer runtime", evidence_urls: [], assumption: true },
+      ],
+      decision_triggers: [
+        {
+          text: "a dead house battery the morning after arrival",
+          evidence_urls: ["https://solix-demo.example.com/pages/faq"],
+          assumption: false,
+        },
+      ],
+      ai_language_fingerprint: {
+        text: "asks in plain urgent English about fridge runtime",
+        evidence_urls: ["https://solix-demo.example.com/pages/about"],
+        assumption: false,
+      },
+      data_mode: "llm_estimated",
+      provenance: { source: "fixture-model-1", retrieved_at: "2026-11-29T12:00:00.000Z" },
     },
     {
+      schema_version: "intent-schema.v2",
       persona_id: "persona_emergency",
-      name: "Emergency-prep homeowner",
-      core_role: "Keeps essentials powered during outages",
-      data_mode: "llm_simulated",
-      provenance: "generated_from_kb",
+      brand_id: "brand_solix",
+      archetype: "Emergency-prep homeowner",
+      demographics: {
+        text: "Keeps essentials powered during outages",
+        evidence_urls: ["https://solix-demo.example.com/pages/about"],
+        assumption: false,
+      },
+      core_frustrations: [
+        { text: "outage timing is unpredictable and batteries sit unused", evidence_urls: [], assumption: true },
+      ],
+      cognitive_biases: [
+        { text: "overweights worst-case outage scenarios", evidence_urls: [], assumption: true },
+      ],
+      decision_triggers: [
+        { text: "a storm forecast starts the same-week shopping cycle", evidence_urls: [], assumption: true },
+      ],
+      ai_language_fingerprint: {
+        text: "asks about blackout runtime and device compatibility",
+        evidence_urls: [],
+        assumption: true,
+      },
+      data_mode: "llm_estimated",
+      provenance: { source: "fixture-model-1", retrieved_at: "2026-11-29T12:00:00.000Z" },
     },
   ],
   scenarios: [
     {
+      schema_version: "intent-schema.v2",
       scenario_id: "scenario_fridge",
       persona_id: "persona_rv",
-      name: "Running a 12V fridge off a portable power station overnight",
-      key_constraint: "Wh capacity must cover 10+ hours of compressor cycling",
-      decision_window: "Days — compares before a trip",
-      use_environment: "Off-grid campsite",
-      trigger_situation: "Planning a first multi-day boondocking trip",
-      data_mode: "llm_simulated",
-      provenance: "generated_from_kb",
-    },
-  ],
-  intents: [
-    {
-      intent_id: "intent_fridge_runtime",
-      scenario_id: "scenario_fridge",
-      name: "How long will a 1000Wh power station run a 12V fridge?",
-      core_need: "A concrete runtime estimate for a specific fridge class",
-      intent_type: "informational — comparison math",
-      purchase_intent: "medium",
-      implicit_comparison: "EcoFlow / Jackery capacity per dollar",
-      expected_answer_format: "Short runtime table with assumptions stated",
-      data_mode: "llm_simulated",
-      provenance: "generated_from_kb",
+      brand_id: "brand_solix",
+      scenario_type: "daily_pain",
+      description: {
+        text: "running the 12V fridge through the second night without shore power",
+        evidence_urls: ["https://solix-demo.example.com/pages/faq"],
+        assumption: false,
+      },
+      data_mode: "llm_estimated",
+      provenance: { source: "fixture-model-1", retrieved_at: "2026-11-29T12:00:00.000Z" },
     },
     {
-      intent_id: "intent_whole_home_backup",
-      scenario_id: "scenario_fridge",
-      name: "Which power station can back up my whole home during an outage?",
-      core_need: "Whole-home backup coverage during multi-day grid outages",
-      intent_type: "informational — capability question",
-      purchase_intent: "high",
-      implicit_comparison: "Fixed home batteries vs portable stations",
-      expected_answer_format: "Coverage answer with transfer-switch requirements",
-      data_mode: "llm_simulated",
-      provenance: "generated_from_kb",
+      schema_version: "intent-schema.v2",
+      scenario_id: "scenario_shelf",
+      persona_id: "persona_rv",
+      brand_id: "brand_solix",
+      scenario_type: "final_shelf_comparison",
+      description: {
+        text: "comparing runtime-at-freezer specs across two stations",
+        evidence_urls: ["https://solix-demo.example.com/products/s2000"],
+        assumption: false,
+      },
+      data_mode: "llm_estimated",
+      provenance: { source: "fixture-model-1", retrieved_at: "2026-11-29T12:00:00.000Z" },
     },
   ],
+  intent_topics: [],
+  data_mode: "llm_estimated",
+  provenance: { source: "fixture-model-1", retrieved_at: "2026-11-29T12:00:00.000Z" },
+  generated_at: "2026-11-29T12:00:00.000Z",
 };
+
+/** The GET /v1/plugin/marketing-map envelope around MARKETING_MAP. */
+export const MARKETING_MAP_ENTRY = {
+  shop_id: "shop_solix_demo",
+  version: 2,
+  provenance: "llm_generated",
+  kb_id: "kb_01",
+  kb_version: 3,
+  inventory_run_id: "run_inv_01",
+  inventory_version: 1,
+  legacy: false,
+  legacy_schema_version: null,
+  map: MARKETING_MAP,
+} satisfies MarketingMapResponse;
 
 /**
  * Intent↔page match run — mirrors the shape
@@ -497,8 +562,8 @@ export const SITE_INTENT_RUN: SiteIntentRunPayload = {
   intents: [
     {
       intent_id: "intent_fridge_runtime",
-      scenario_id: "scenario_fridge",
-      persona_id: "persona_rv",
+      scenario_id: null,
+      persona_id: null,
       status: "matched",
       matches: [
         {
@@ -533,8 +598,8 @@ export const SITE_INTENT_RUN: SiteIntentRunPayload = {
     },
     {
       intent_id: "intent_whole_home_backup",
-      scenario_id: "scenario_fridge",
-      persona_id: "persona_rv",
+      scenario_id: null,
+      persona_id: null,
       status: "unmatched",
       matches: [],
     },

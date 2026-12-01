@@ -188,15 +188,25 @@ test("brand knowledge: empty state → typed generate failure → upload → ver
   await expect(page.getByTestId("kb-failed")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("kb-failed").locator(".mono")).toContainText(/llm_unavailable|fetch_unreachable/);
 
-  // Upload through the UI's paste path: a plausible brand knowledge file
-  // becomes the current version, labeled user_uploaded.
+  // Upload through the UI's paste path: an evidence-cited brand knowledge
+  // file (the recorded Solix KB — the citations the downstream recorded
+  // Stage A modeling validates against) becomes the current version,
+  // labeled user_uploaded.
   await page.getByTestId("kb-paste").fill(
     [
       "# Brand Profile",
-      "Solix Demo — portable power stations for camping and home backup.",
+      "Solix Demo — portable power stations for camping and home backup (evidence: https://solix-demo.example.com/pages/about).",
       "",
       "## Audiences",
-      "- RV boondocker — runs a 12V fridge off a portable power station overnight.",
+      "- RV boondocker — runs a 12V fridge off a portable power station overnight (evidence: https://solix-demo.example.com/pages/faq).",
+      "- Weekend van worker — works from a converted van and needs a full workday of power.",
+      "- Backup-prepared homeowner — keeps essentials powered during outages.",
+      "",
+      "## Products & Offerings",
+      "- S2000 portable power station — 12V fridge runtime for multi-day trips (evidence: https://solix-demo.example.com/products/s2000).",
+      "",
+      "## Key Constraints",
+      "- Wh capacity must cover 10+ hours of compressor cycling (evidence: https://solix-demo.example.com/pages/about).",
     ].join("\n"),
   );
   await page.getByTestId("kb-upload").click();
@@ -612,30 +622,29 @@ test("library: the Site Audit card opens the §00–§11 visibility report", asy
   await expect(page.getByTestId("back-link")).toContainText("Back to Intent Library");
 });
 
-test("marketing map: empty state → generate from the seeded KB → three columns, regenerate keeps them", async ({ page, request }) => {
+test("marketing map: empty state → generate from the seeded KB → modeled board with evidence drawer, regenerate keeps it", async ({ page, request }) => {
   // First-hit compiles of the board page plus the generate round-trip;
   // the 30s default is not enough on a cold dev server.
   test.setTimeout(180_000);
 
   // Seed the Brand Knowledge base through the real upload route — the
-  // map generation's deterministic input. An already-seeded fixture
-  // server (reuseExistingServer) replies 409; either way a KB exists.
+  // recorded Solix KB, whose evidence URLs are the registry the recorded
+  // Stage A fixture cites. An already-seeded fixture server (reuseExistingServer)
+  // replies 409; either way a KB exists.
   const kbMarkdown = [
     "# Brand Profile",
-    "Solix Demo — portable power stations for camping and home backup.",
+    "Solix Demo — portable power stations for camping and home backup (evidence: https://solix-demo.example.com/pages/about).",
     "",
     "## Audiences",
-    "- RV boondocker — runs a 12V fridge off a portable power station overnight; watches capacity and recharge flexibility.",
-    "- Emergency-prep homeowner — keeps essentials powered during outages.",
+    "- RV boondocker — runs a 12V fridge off a portable power station overnight (evidence: https://solix-demo.example.com/pages/faq).",
+    "- Weekend van worker — works from a converted van and needs a full workday of power.",
+    "- Backup-prepared homeowner — keeps essentials powered during outages.",
     "",
     "## Products & Offerings",
     "- S2000 portable power station — 12V fridge runtime for multi-day trips (evidence: https://solix-demo.example.com/products/s2000).",
     "",
-    "## Positioning",
-    "- Verified capacity and runtime math, not marketing watt-hours.",
-    "",
     "## Key Constraints",
-    "- Wh capacity must cover 10+ hours of compressor cycling.",
+    "- Wh capacity must cover 10+ hours of compressor cycling (evidence: https://solix-demo.example.com/pages/about).",
   ].join("\n");
   const upload = await request.post("http://127.0.0.1:4310/v1/plugin/brand-knowledge/upload", {
     data: { shop_id: "shop_solix_demo", filename: "brand-knowledge.md", content: kbMarkdown },
@@ -658,55 +667,76 @@ test("marketing map: empty state → generate from the seeded KB → three colum
   }
   await expect(board).toBeVisible();
 
-  // All three column headers, in reference order — no fourth column.
+  // Two column headers, in reference order — persona cards carry the
+  // scenarios; the graph has no scenario-bound intent column anymore.
   await expect(page.getByTestId("mm-column-persona").locator(".mm-column-head")).toHaveText("User Persona");
   await expect(page.getByTestId("mm-column-scenario").locator(".mm-column-head")).toHaveText("Use Scenario");
-  await expect(page.getByTestId("mm-column-intent").locator(".mm-column-head")).toHaveText("Search Intent");
-  await expect(page.getByTestId("mm-column-unit")).toHaveCount(0);
-  await expect(page.locator(".mm-card-unit")).toHaveCount(0);
 
-  // The seeded KB derives two personas and their scenario chain.
-  await expect(page.getByText("RV boondocker").first()).toBeVisible();
-  await expect(page.getByText("Emergency-prep homeowner").first()).toBeVisible();
-  await expect(page.getByText("S2000 portable power station").first()).toBeVisible();
+  // The recorded fixture models three personas — all six fields each
+  // (archetype in the head, five modeled traits on the card).
+  for (const archetype of ["RV Boondocker", "Weekend Van Worker", "Backup-Prepared Homeowner"]) {
+    await expect(page.locator(".mm-card-persona").filter({ hasText: archetype })).toBeVisible();
+  }
+  const firstPersona = page.locator(".mm-card-persona").first();
+  await expect(firstPersona).toContainText("Demographics");
+  await expect(firstPersona).toContainText("Core Frustration");
+  await expect(firstPersona).toContainText("Cognitive Bias");
+  await expect(firstPersona).toContainText("Decision Trigger");
+  await expect(firstPersona).toContainText("AI Language Fingerprint");
 
-  // Provenance is stated on the surface: derived map, no invented numbers.
-  await expect(page.getByTestId("marketing-map-controls")).toContainText("generated_from_kb");
+  // Exactly three scenario types per persona — the typed labels, never a
+  // product name as a scenario title.
+  for (const label of ["Daily Pain", "Acute Trigger", "Final Shelf Comparison"]) {
+    await expect(page.locator(".mm-card-scenario .mm-card-title").filter({ hasText: label }).first()).toBeVisible();
+  }
+  await expect(page.locator(".mm-card-scenario")).toHaveCount(9);
+  await expect(page.locator(".mm-card-scenario .mm-card-title").filter({ hasText: "S2000" })).toHaveCount(0);
 
-  // Regenerate is idempotent — the board stays rendered with three columns.
+  // Uncited traits are never silent: the Assumption chip is on the board.
+  await expect(page.getByTestId("mm-assumption-chip").first()).toBeVisible();
+
+  // Evidence drawer: a cited trait's Evidence button opens the URL list.
+  await page.getByTestId("mm-evidence-open").first().click();
+  const drawer = page.getByTestId("mm-evidence-drawer");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByTestId("mm-evidence-url").first()).toHaveText(/solix-demo\.example\.com/);
+  await drawer.getByTestId("mm-evidence-close").click();
+  await expect(drawer).toHaveCount(0);
+
+  // Provenance is stated on the surface: llm_generated and the model id.
+  await expect(page.getByTestId("marketing-map-controls")).toContainText("llm_generated");
+  await expect(page.getByTestId("marketing-map-controls")).toContainText("fixture-model-1");
+
+  // No inventory run exists yet in this test — the warn-only gap is
+  // surfaced, never silently omitted.
+  await expect(page.getByTestId("marketing-map-inventory-missing")).toBeVisible();
+
+  // Regenerate is idempotent — the board stays rendered with the same
+  // three personas.
   await page.getByTestId("marketing-map-regenerate").click();
   await expect(board).toBeVisible();
-  await expect(page.getByTestId("mm-column-unit")).toHaveCount(0);
-  await expect(page.getByTestId("mm-column-intent").locator(".mm-column-head")).toHaveText("Search Intent");
+  await expect(page.locator(".mm-card-persona")).toHaveCount(3);
 });
 
-test("site-intent: seeded map + inventory → run match → matched and unmatched render on both surfaces", async ({ page, request }) => {
+test("site-intent: seeded map + inventory → run match → honest empty topics, no fabricated matches", async ({ page, request }) => {
   test.setTimeout(180_000);
 
-  // A KB whose Products section yields TWO map intents: the S2000
-  // intent's need terms overlap the inventory's product page
-  // observations (title, URL path, schema.org evidence) — it matches;
-  // the accessories intent shares nothing with any inventoried page —
-  // it must surface as the explicit unmatched state, never a forced
-  // match. Upload replaces any earlier KB (a reused fixture server may
-  // 409; either way a KB is in place).
+  // Same recorded KB as the board test — the recorded Stage A fixture
+  // replays deterministically over it.
   const kbMarkdown = [
     "# Brand Profile",
-    "Solix Demo — portable power stations for camping and home backup.",
+    "Solix Demo — portable power stations for camping and home backup (evidence: https://solix-demo.example.com/pages/about).",
     "",
     "## Audiences",
-    "- RV boondocker — runs a 12V fridge off a portable power station overnight; watches capacity and recharge flexibility.",
-    "- Emergency-prep homeowner — keeps essentials powered during outages.",
+    "- RV boondocker — runs a 12V fridge off a portable power station overnight (evidence: https://solix-demo.example.com/pages/faq).",
+    "- Weekend van worker — works from a converted van and needs a full workday of power.",
+    "- Backup-prepared homeowner — keeps essentials powered during outages.",
     "",
     "## Products & Offerings",
     "- S2000 portable power station — 12V fridge runtime for multi-day trips (evidence: https://solix-demo.example.com/products/s2000).",
-    "- Solar panel accessories — panels and charge controllers for recharging off-grid.",
-    "",
-    "## Positioning",
-    "- Verified capacity and runtime math, not marketing watt-hours.",
     "",
     "## Key Constraints",
-    "- Wh capacity must cover 10+ hours of compressor cycling.",
+    "- Wh capacity must cover 10+ hours of compressor cycling (evidence: https://solix-demo.example.com/pages/about).",
   ].join("\n");
   const upload = await request.post("http://127.0.0.1:4310/v1/plugin/brand-knowledge/upload", {
     data: { shop_id: "shop_solix_demo", filename: "brand-knowledge.md", content: kbMarkdown },
@@ -730,32 +760,27 @@ test("site-intent: seeded map + inventory → run match → matched and unmatche
   }
   await expect(page.getByTestId("marketing-map-board")).toBeVisible();
 
-  // Regenerate the map from the just-uploaded KB, then run the match.
+  // Regenerate the map from the just-uploaded KB with the inventory in
+  // place — the missing-inventory warning must be gone now.
   await page.getByTestId("marketing-map-regenerate").click();
   await expect(page.getByTestId("marketing-map-board")).toBeVisible();
+  await expect(page.getByTestId("marketing-map-inventory-missing")).toHaveCount(0);
+
+  // Run the match. The current map has no intent topics (they need
+  // measured gap inputs) — the run persists with zero records rather
+  // than fabricating matches.
   await page.getByTestId("site-intent-run").click();
+  await expect(page.getByTestId("site-intent-controls")).toContainText(/Match run v\d+/);
 
-  // Matched intent: the board card shows ranked landing pages with
-  // evidence rationale — the S2000 intent matches its product page.
-  const matchedCard = page.getByTestId("intent-matches-int_s2000-portable-power-station");
-  await expect(matchedCard).toContainText("Matched landing pages");
-  await expect(matchedCard.locator('a[href*="s2000-portable-power-station"]')).toBeVisible();
-  await expect(matchedCard).toContainText("Product alignment");
-  await expect(matchedCard).toContainText("Persona fit");
-  await expect(matchedCard).toContainText("Scenario fit");
+  // No per-topic match records render — there are no topics to match.
+  await expect(page.getByTestId("mm-intent-records")).toHaveCount(0);
 
-  // Unmatched intent: the accessories intent has no matching page —
-  // an explicit optimization gap, never a forced match, no page links.
-  const unmatchedCard = page.getByTestId("intent-matches-int_solar-panel-accessories");
-  await expect(unmatchedCard).toContainText("no matching page");
-  await expect(unmatchedCard.locator("a[href^='http']")).toHaveCount(0);
-
-  // The products surface reads the same run: the S2000 page shows its
-  // matched intent; the unmatched intent appears once in the summary.
+  // The products surface reads the same run: the inventory table renders,
+  // no page claims matched intents, and the unmatched summary is absent
+  // (nothing to match yet — never a forced match, never an invented gap).
   await page.goto("/plugin/products");
   await expect(page.getByTestId("product-inventory-table")).toBeVisible();
-  await expect(
-    page.getByTestId("page-matched-intents-https://solix-demo.myshopify.com/products/s2000-portable-power-station"),
-  ).toContainText("S2000 portable power station");
-  await expect(page.getByTestId("unmatched-intents")).toContainText("1 search intent(s)");
+  await expect(page.locator('[data-testid^="page-matched-intent-"]')).toHaveCount(0);
+  await expect(page.getByTestId("unmatched-intents")).toHaveCount(0);
 });
+

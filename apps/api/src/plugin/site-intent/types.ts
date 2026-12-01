@@ -16,7 +16,7 @@
  * cannot support from recorded evidence stays unmatched.
  */
 
-import type { MarketingMapGraph } from "../marketing-map/graph.js";
+import type { MarketingGraph } from "@intentvisible/core-schema";
 import type { ProductInventoryRun } from "../product-inventory/types.js";
 
 /** The method every match run came from. */
@@ -65,8 +65,13 @@ export interface PageMatch {
 /** One search intent's match record — the run payload's unit. */
 export interface IntentMatchRecord {
   intent_id: string;
-  scenario_id: string;
-  persona_id: string;
+  /**
+   * The PSI map's intent topics are not scenario-bound (they carry no
+   * persona/scenario chain), so both bindings are null on current maps —
+   * never a fabricated id. Legacy stored runs keep their bindings.
+   */
+  scenario_id: string | null;
+  persona_id: string | null;
   status: IntentMatchStatus;
   /** Ranked matches — empty exactly when status is `unmatched`. */
   matches: PageMatch[];
@@ -97,7 +102,7 @@ export interface SiteIntentMatchRun {
 
 /** The inputs the matcher runs over — pinned graph + inventory. */
 export interface SiteIntentMatchInput {
-  graph: MarketingMapGraph;
+  graph: MarketingGraph;
   inventory: ProductInventoryRun;
   mode: SiteIntentMode;
 }

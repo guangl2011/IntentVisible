@@ -1,14 +1,16 @@
 /**
  * Storage for the Marketing Map surface: the durable Drizzle rows (one
  * per map write, highest version wins) — the same convention as the
- * Brand Knowledge store next door.
+ * Brand Knowledge store next door. Stored payloads are parsed through the
+ * read-time migrator: core-schema graphs read as current, retired plugin
+ * maps read as legacy (marked, never faked).
  */
 
 import { desc, eq } from "drizzle-orm";
 
 import { type MarketingMapProvenance, type PluginDb, marketingMap } from "@intentvisible/plugin-schema";
 
-import { MarketingMapGraphSchema, type MarketingMapGraph } from "./graph.js";
+import { parseStoredMap, type StoredMarketingMap } from "./graph.js";
 
 /** One map write — a generation that produced a materially new graph. */
 export interface MarketingMapEntry {
@@ -16,9 +18,13 @@ export interface MarketingMapEntry {
   shopId: string;
   version: number;
   provenance: MarketingMapProvenance;
+  /** The KB row the map was modeled over. */
   kbId: string;
   kbVersion: number;
-  graph: MarketingMapGraph;
+  /** The inventory run pinned into the map — null when none existed. */
+  inventoryRunId: string | null;
+  inventoryVersion: number | null;
+  map: StoredMarketingMap;
   createdAt: string;
 }
 
@@ -51,7 +57,9 @@ export class DrizzleMarketingMapStore implements MarketingMapStore {
       provenance: row.provenance as MarketingMapProvenance,
       kbId: row.kbId,
       kbVersion: row.kbVersion,
-      graph: MarketingMapGraphSchema.parse(JSON.parse(row.graph)),
+      inventoryRunId: row.inventoryRunId,
+      inventoryVersion: row.inventoryVersion,
+      map: parseStoredMap(JSON.parse(row.graph)),
       createdAt: row.createdAt,
     };
   }
@@ -69,7 +77,9 @@ export class DrizzleMarketingMapStore implements MarketingMapStore {
       provenance: entry.provenance,
       kbId: entry.kbId,
       kbVersion: entry.kbVersion,
-      graph: JSON.stringify(entry.graph),
+      inventoryRunId: entry.inventoryRunId,
+      inventoryVersion: entry.inventoryVersion,
+      graph: JSON.stringify(entry.map.kind === "core" ? entry.map.graph : entry.map.raw),
       createdAt: entry.createdAt,
     });
   }

@@ -19,17 +19,13 @@ import type { Clock } from "@intentvisible/url-extractor";
 
 import { matchIntentsToPages } from "./matcher.js";
 import { llmAssistedRecords, type LlmAssistFailure } from "./llm-assist.js";
-import type { MarketingMapGraph } from "../marketing-map/graph.js";
+import type { StoredMarketingMapEntry } from "../marketing-map/graph.js";
 import type { ProductInventoryRun } from "../product-inventory/types.js";
 import type { SiteIntentMatchRun, SiteIntentMode } from "./types.js";
 import type { SiteIntentStore } from "./store.js";
 
 /** The Marketing Map read seam — the DrizzleMarketingMapStore.current shape. */
-export type MarketingMapEntryReader = (shopId: string) => Promise<{
-  id: string;
-  version: number;
-  graph: MarketingMapGraph;
-} | null>;
+export type MarketingMapEntryReader = (shopId: string) => Promise<StoredMarketingMapEntry | null>;
 
 /** The product inventory read seam — the ProductInventoryStore.latest shape. */
 export type InventoryRunReader = (shopId: string) => Promise<ProductInventoryRun | null>;
@@ -100,6 +96,15 @@ export class SiteIntentPipeline {
         detail: "no marketing map for this shop yet — generate one from the brand knowledge base first",
       };
     }
+    if (mapEntry.map.kind === "legacy") {
+      // A stored pre-T2 map: never matched against — regeneration is the repair.
+      return {
+        ok: false,
+        reason: "map_missing",
+        detail:
+          "the stored marketing map is in the retired format — regenerate it from the brand knowledge base first",
+      };
+    }
     const inventory = await this.readInventory(shopId);
     if (inventory === null) {
       return {
@@ -119,7 +124,7 @@ export class SiteIntentPipeline {
         };
       }
       const assisted = await llmAssistedRecords(this.llm, {
-        graph: mapEntry.graph,
+        graph: mapEntry.map.graph,
         inventory,
         mode,
       });
@@ -128,7 +133,7 @@ export class SiteIntentPipeline {
       }
       intents = assisted.intents;
     } else {
-      intents = matchIntentsToPages({ graph: mapEntry.graph, inventory, mode });
+      intents = matchIntentsToPages({ graph: mapEntry.map.graph, inventory, mode });
     }
 
     const key = matchContentKey({
