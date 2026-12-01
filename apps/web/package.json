@@ -9,7 +9,8 @@
     "generate": "prisma generate",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:live": "playwright test --config playwright.live.config.ts"
   },
   "dependencies": {
     "@intentvisible/client": "workspace:*",
