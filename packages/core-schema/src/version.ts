@@ -73,3 +73,27 @@ export function isSchemaVersionCompatibleV2(version: string): boolean {
   const parts = parseSchemaVersion(version);
   return parts !== null && parts.major === SUPPORTED_SCHEMA_MAJOR_V2;
 }
+
+/**
+ * Intent Library v3 contract (correction spec §3,
+ * docs/spec/intent-library-correction-spec.md), published alongside v1 and
+ * v2 — never instead of them: legacy records map onto v3 at read time
+ * (legacy-mapping-v3.ts), so no stored data is rewritten.
+ */
+export const SCHEMA_VERSION_V3 = "3.0.0";
+
+/** The only major version readers of the v3 Intent Library contract accept. */
+export const SUPPORTED_SCHEMA_MAJOR_V3 = 3;
+
+/**
+ * JSON-Schema-ready pattern for a v3-compatible schema_version: SemVer
+ * X.Y.Z with the major pinned to 3. Kept as a string so the Zod schema and
+ * the v3 JSON Schema file share one source (parity tests enforce the sync).
+ */
+export const SCHEMA_VERSION_PATTERN_V3 = "^3\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$";
+
+/** True when a record's schema_version can be read by consumers of the v3 library contract. */
+export function isSchemaVersionCompatibleV3(version: string): boolean {
+  const parts = parseSchemaVersion(version);
+  return parts !== null && parts.major === SUPPORTED_SCHEMA_MAJOR_V3;
+}

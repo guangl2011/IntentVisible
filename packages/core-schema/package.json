@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./schemas/*": "./schemas/*",
-    "./testing-v2": "./src/fixtures-v2.ts"
+    "./testing-v2": "./src/fixtures-v2.ts",
+    "./testing-v3": "./src/fixtures-v3.ts"
   },
   "scripts": {
     "generate": "node scripts/generate-types.mjs",

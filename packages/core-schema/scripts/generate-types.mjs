@@ -106,6 +106,18 @@ const ENTITIES = [
     reExports: ["IntentRecordV2", "MeasurementProvenance"],
   },
   {
+    schema: "intent-library-record-v3.schema.json",
+    typeName: "IntentLibraryRecordV3",
+    outFile: "intent-library-record-v3.ts",
+    reExports: [
+      "IntentLibraryRecordV3",
+      "DemandBlock",
+      "PriorityBlock",
+      "PromptEntry",
+      "RecommendedContentV3",
+    ],
+  },
+  {
     schema: "marketing-graph.schema.json",
     typeName: "MarketingGraph",
     outFile: "marketing-graph.ts",
