@@ -15,6 +15,10 @@
 import type { LlmAdapter, LlmRequest } from "@intentvisible/intent-engine";
 import { LlmError } from "@intentvisible/intent-engine";
 
+import type { EnrichedKeyword } from "../keyword-enrichment/types.js";
+
+import type { IntentLibraryPipelineDeps } from "./pipeline.js";
+
 import {
   recordedAdapter as mapAdapter,
   RECORDED_ABOUT_URL as ABOUT_URL,
@@ -486,4 +490,59 @@ export function recordedLibraryAdapter(): LlmAdapter {
       return map.complete(request);
     },
   };
+}
+
+// ── Recorded T4 demand enrichment ─────────────────────────────────────────
+
+/** A measured keyword row the way the enrichment relay records it. */
+function measuredRow(keyword: string, searchVolume: number, cpc: number, competition: number): EnrichedKeyword {
+  return {
+    keyword,
+    status: "measured",
+    volume: { search_volume: searchVolume, cpc, competition, monthly_history: [] },
+    serp: [],
+  };
+}
+
+/** The relay's "no row for this keyword" answer — an answer, never a zero. */
+function noDataRow(keyword: string): EnrichedKeyword {
+  return { keyword, status: "no_data", volume: null, serp: [] };
+}
+
+/**
+ * The recorded DataForSEO answers for the recorded expansion's demand
+ * keywords (correction spec §4 T4 test rules: the treg call replays a
+ * recorded response, never the network). Keywords absent here come back
+ * no_data, exactly as the relay does. The S/A/B demo outcome this table
+ * produces: one S (fridge runtime — high volume, strong fit, open gap),
+ * several A and B tiers, and at least one unscored record (all keywords
+ * no_data → volume_not_measured).
+ */
+export const RECORDED_T4_VOLUMES = new Map<string, EnrichedKeyword>([
+  // "how long a power station runs a 12v fridge overnight" (fit 0.9):
+  // two measured keywords, the higher volume wins → S when the gap is open.
+  ["12v fridge power station runtime", measuredRow("12v fridge power station runtime", 1500, 0.85, 0.42)],
+  ["fridge overnight camping battery", measuredRow("fridge overnight camping battery", 220, 0.5, 0.3)],
+  ["camping battery dies overnight", measuredRow("camping battery dies overnight", 220, 0.5, 0.3)],
+  // Long-tail measured rows — the B tier's volume cases.
+  ["power station capacity two nights", noDataRow("power station capacity two nights")],
+  ["wh calculator camping", measuredRow("wh calculator camping", 40, 0.2, 0.1)],
+  // High-volume rows for fit-driven B cases and the gap_not_measured case.
+  ["quiet camping fridge power", measuredRow("quiet camping fridge power", 5000, 0.9, 0.5)],
+  ["silent power station campground", noDataRow("silent power station campground")],
+]);
+
+/**
+ * The recorded T4 enrichment runner the live-mode test server passes as
+ * `runDemandEnrichment` — replay only, no network, stable run id/version.
+ * Keywords absent from the recorded table come back no_data, exactly as
+ * the real relay answers.
+ */
+export function recordedDemandEnrichment(): IntentLibraryPipelineDeps["runDemandEnrichment"] {
+  return async (_shopId, keywords) => ({
+    ok: true,
+    runId: "kenr_recorded_t4",
+    runVersion: 1,
+    keywords: keywords.map((keyword) => RECORDED_T4_VOLUMES.get(keyword) ?? noDataRow(keyword)),
+  });
 }

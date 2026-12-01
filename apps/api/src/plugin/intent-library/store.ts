@@ -29,7 +29,8 @@ export type IntentLibraryChangeSource =
   | "merchant_edit"
   | "regeneration"
   | "demand_enrichment"
-  | "prompt_generation";
+  | "prompt_generation"
+  | "site_intent_match";
 
 export interface IntentLibraryAuditEntry {
   shopId: string;

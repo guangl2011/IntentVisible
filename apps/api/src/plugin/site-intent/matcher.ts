@@ -14,6 +14,8 @@
  * a real optimization gap, never a forced match.
  */
 
+import type { IntentLibraryRecordV3, MarketingGraph } from "@intentvisible/core-schema";
+
 import type {
   IntentMatchRecord,
   MatchEvidence,
@@ -21,6 +23,131 @@ import type {
   PageMatch,
   SiteIntentMatchInput,
 } from "./types.js";
+import type { ProductInventoryRun } from "../product-inventory/types.js";
+
+/**
+ * The deterministic match: graph + inventory in → one record per intent,
+ * in the graph's intent order. Only pages the inventory classified as
+ * product landing pages (or likely products) are candidates — a page the
+ * evidence could not classify never becomes a "product" match.
+ */
+export function matchIntentsToPages(input: SiteIntentMatchInput): IntentMatchRecord[] {
+  const { graph, inventory } = input;
+
+  const candidates = inventory.pages
+    .filter((page) => page.classification === "product_landing_page" || page.classification === "likely_product")
+    .map(pageObservation);
+
+  return graph.intent_topics.map((topic) => {
+    // The PSI map's topics carry no persona/scenario binding — the
+    // context is the topic's own text, and the record says so with null
+    // ids instead of fabricated ones.
+    const context: IntentContext = {
+      intent: { intent_id: topic.intent_id, name: topic.intent_name, core_need: topic.intent_name },
+      scenario: null,
+      persona: null,
+    };
+    return matchOneIntent(context, candidates, inventory.siteUrl);
+  });
+}
+
+/**
+ * The library-backed match (correction spec §2 diagram: the Intent Library
+ * feeds Product Landing Pages via site-intent mapping): one record per
+ * library record, in the order given. Library records are the canonical
+ * intents — persona_id/scenario_id are real bindings resolved in the
+ * pinned graph, so the context tokens (and the rationales) speak of the
+ * record's own persona and scenario instead of the topic-less nulls.
+ */
+export function matchLibraryRecordsToPages(input: {
+  records: readonly IntentLibraryRecordV3[];
+  graph: MarketingGraph;
+  inventory: ProductInventoryRun;
+}): IntentMatchRecord[] {
+  const candidates = input.inventory.pages
+    .filter((page) => page.classification === "product_landing_page" || page.classification === "likely_product")
+    .map(pageObservation);
+
+  const personaById = new Map(input.graph.personas.map((persona) => [persona.persona_id, persona]));
+  const scenarioById = new Map(input.graph.scenarios.map((scenario) => [scenario.scenario_id, scenario]));
+
+  return input.records.map((record) => {
+    const persona = personaById.get(record.persona_id) ?? null;
+    const scenario = scenarioById.get(record.scenario_id) ?? null;
+    const context: IntentContext = {
+      intent: {
+        intent_id: record.intent_id,
+        name: record.intent_name,
+        // The need surface is the intent's own name plus its recorded
+        // demand keywords — the compact product terms the T4 chain
+        // enriched. The pain_point is buyer-voice prose: scoring against
+        // it only deflates the overlap with narrative tokens that no
+        // product page would (or should) carry.
+        core_need:
+          record.demand.keywords.length > 0 ? record.demand.keywords.join(" ") : record.pain_point,
+      },
+      scenario: scenario === null ? null : { name: scenario.description.text },
+      persona: persona === null ? null : { name: persona.archetype, core_role: persona.demographics.text },
+    };
+    const matched = matchOneIntent(context, candidates, input.inventory.siteUrl);
+    return { ...matched, scenario_id: record.scenario_id, persona_id: record.persona_id };
+  });
+}
+
+/** One intent's scoring path, shared by the graph-topic and library sources. */
+function matchOneIntent(context: IntentContext, candidates: PageObservation[], inventoryUrl: string): IntentMatchRecord {
+  const { need, context: contextTokens } = intentTokens(context);
+  if (need.size === 0) {
+    // An intent whose text yields no product terms cannot be honestly
+    // grounded — unmatched, not a zero-score spread.
+    return {
+      intent_id: context.intent.intent_id,
+      scenario_id: null,
+      persona_id: null,
+      status: "unmatched",
+      matches: [],
+    };
+  }
+
+  const ranked = candidates
+    .map((observation) => scorePage(need, contextTokens, observation))
+    .filter((scored) => scored.score >= MATCH_THRESHOLD)
+    .sort((a, b) => b.score - a.score || a.observation.url.localeCompare(b.observation.url))
+    .slice(0, MAX_MATCHES_PER_INTENT);
+
+  if (ranked.length === 0) {
+    return {
+      intent_id: context.intent.intent_id,
+      scenario_id: null,
+      persona_id: null,
+      status: "unmatched",
+      matches: [],
+    };
+  }
+
+  const matches: PageMatch[] = ranked.map((scored, index) => {
+    const evidence: MatchEvidence[] = scored.observation.evidence.size
+      ? [...scored.observation.evidence.entries()].map(([kind, detail]) => ({ kind, detail }))
+      : [];
+    return {
+      url: scored.observation.url,
+      title: scored.observation.title,
+      rank: index + 1,
+      score: Math.round(scored.score * 100) / 100,
+      rationale: buildRationale(context, scored, inventoryUrl),
+      evidence,
+    };
+  });
+
+  return {
+    intent_id: context.intent.intent_id,
+    scenario_id: null,
+    persona_id: null,
+    status: "matched",
+    matches,
+  };
+}
+
 
 /**
  * The minimum normalized overlap for a match. Below it the evidence does
@@ -199,72 +326,4 @@ function buildRationale(
   };
 }
 
-/**
- * The deterministic match: graph + inventory in → one record per intent,
- * in the graph's intent order. Only pages the inventory classified as
- * product landing pages (or likely products) are candidates — a page the
- * evidence could not classify never becomes a "product" match.
- */
-export function matchIntentsToPages(input: SiteIntentMatchInput): IntentMatchRecord[] {
-  const { graph, inventory } = input;
 
-  const candidates = inventory.pages
-    .filter((page) => page.classification === "product_landing_page" || page.classification === "likely_product")
-    .map(pageObservation);
-
-  return graph.intent_topics.map((topic) => {
-    // The PSI map's topics carry no persona/scenario binding — the
-    // context is the topic's own text, and the record says so with null
-    // ids instead of fabricated ones.
-    const context: IntentContext = {
-      intent: { intent_id: topic.intent_id, name: topic.intent_name, core_need: topic.intent_name },
-      scenario: null,
-      persona: null,
-    };
-
-    const { need, context: contextTokens } = intentTokens(context);
-    if (need.size === 0) {
-      // An intent whose text yields no product terms cannot be honestly
-      // grounded — unmatched, not a zero-score spread.
-      return { intent_id: topic.intent_id, scenario_id: null, persona_id: null, status: "unmatched", matches: [] };
-    }
-
-    const ranked = candidates
-      .map((observation) => scorePage(need, contextTokens, observation))
-      .filter((scored) => scored.score >= MATCH_THRESHOLD)
-      .sort((a, b) => b.score - a.score || a.observation.url.localeCompare(b.observation.url))
-      .slice(0, MAX_MATCHES_PER_INTENT);
-
-    if (ranked.length === 0) {
-      return {
-        intent_id: topic.intent_id,
-        scenario_id: null,
-        persona_id: null,
-        status: "unmatched",
-        matches: [],
-      };
-    }
-
-    const matches: PageMatch[] = ranked.map((scored, index) => {
-      const evidence: MatchEvidence[] = scored.observation.evidence.size
-        ? [...scored.observation.evidence.entries()].map(([kind, detail]) => ({ kind, detail }))
-        : [];
-      return {
-        url: scored.observation.url,
-        title: scored.observation.title,
-        rank: index + 1,
-        score: Math.round(scored.score * 100) / 100,
-        rationale: buildRationale(context, scored, inventory.siteUrl),
-        evidence,
-      };
-    });
-
-    return {
-      intent_id: topic.intent_id,
-      scenario_id: null,
-      persona_id: null,
-      status: "matched",
-      matches,
-    };
-  });
-}
