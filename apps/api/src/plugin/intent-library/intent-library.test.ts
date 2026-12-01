@@ -39,6 +39,7 @@ import {
 import { registerIntentLibraryRoutes } from "./routes.js";
 import {
   RECORDED_EXPANSION_INTENT_COUNT,
+  recordedDemandEnrichment,
   recordedLibraryAdapter,
 } from "./recorded-fixture.js";
 
@@ -697,5 +698,115 @@ describe("Correction-spec §4 T3 acceptance — the Solix fixture", () => {
     // surface — the seed never leaks through shop lookup.
     const seededShopProbe = await app.inject({ method: "GET", url: `/v1/plugin/intent-library?shop_id=demo_shop` });
     expect(seededShopProbe.statusCode).toBe(404);
+  });
+});
+
+describe("Correction-spec §4 T7 — the v3 export endpoint", () => {
+  /**
+   * Generates the library on the recorded fixtures and returns a settled
+   * app. The recorded site-visibility run supplies a per-intent void rate
+   * (the first rung of the T4 void ladder), so measured intents score a
+   * tier and the export renders both scored and unscored priorities.
+   */
+  async function generatedApp() {
+    let store: DrizzleIntentLibraryStore | null = null;
+    const harness = makeHarness({
+      runDemandEnrichment: recordedDemandEnrichment(),
+      readVisibilityIntentVoid: async (shopId) => {
+        const records = store === null ? [] : await store.currentRecords(shopId);
+        return new Map(records.map((record) => [record.intent_id, 25]));
+      },
+    });
+    store = harness.store;
+    const app = makeApp(harness);
+    const start = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/intent-library/generate",
+      payload: { shop_id: SHOP },
+    });
+    expect(start.statusCode).toBe(202);
+    const { job } = start.json() as { job: { job_id: string } };
+    const done = await settled(harness.pipeline, job.job_id);
+    expect(done.status).toBe("complete");
+    return { harness, app };
+  }
+
+  it("exports yaml, json, and csv with provenance-labeled numbers", async () => {
+    const { app } = await generatedApp();
+    for (const [format, marker] of [
+      ["yaml", "Buyer Intent Library Export v3"],
+      ["json", '"export_spec": "Buyer Intent Library Export v3"'],
+      ["csv", "Prompt,Visibility,Monthly Volume"],
+    ] as const) {
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/plugin/intent-library/export?shop_id=${SHOP}&format=${format}`,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toContain(
+        { yaml: "application/yaml", json: "application/json", csv: "text/csv" }[format],
+      );
+      const body = res.body;
+      expect(body).toContain(marker);
+      // The acceptance rule, on the wire: no Visibility/Monthly Volume
+      // value renders as a bare number — every one carries its provenance
+      // or the not-measured label.
+      for (const match of body.matchAll(/Visibility: ([^\r\n]+)/g)) {
+        expect(match[1]).toMatch(/not measured|\(\w/);
+      }
+      for (const match of body.matchAll(/Monthly Volume: ([^\r\n]+)/g)) {
+        expect(match[1]).toMatch(/not measured|\(\w/);
+      }
+    }
+  });
+
+  it("renders measured volume with its run provenance and no_data as not measured", async () => {
+    const { harness, app } = await generatedApp();
+    const records = await harness.pipeline.current(SHOP);
+    const measured = records.find((record) => record.demand.status === "measured");
+    const noData = records.find((record) => record.demand.status === "no_data");
+    expect(measured).toBeDefined();
+    expect(noData).toBeDefined();
+
+    const res = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library/export?shop_id=${SHOP}&format=yaml`,
+    });
+    expect(res.body).toContain(
+      `${measured!.demand.monthly_search_volume} (dataforseo_measured, enrichment run kenr_recorded_t4 v1)`,
+    );
+    expect(res.body).toContain("not measured (no_data — enrichment run kenr_recorded_t4 v1)");
+    // Priority: a scored record prints its tier, an unscored one its reason.
+    expect(res.body).toMatch(/Priority: [SAB]\b/);
+    expect(res.body).toContain("Unscored (volume_not_measured)");
+  });
+
+  it("is a typed 400 for an unknown format and 404 for an unknown shop", async () => {
+    const harness = makeHarness();
+    const app = makeApp(harness);
+    const badFormat = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library/export?shop_id=${SHOP}&format=xml`,
+    });
+    expect(badFormat.statusCode).toBe(400);
+    expect(badFormat.json()).toMatchObject({ error: { reason: "invalid_request" } });
+
+    const unknownShop = await app.inject({
+      method: "GET",
+      url: "/v1/plugin/intent-library/export?shop_id=nope&format=yaml",
+    });
+    expect(unknownShop.statusCode).toBe(404);
+    expect(unknownShop.json()).toMatchObject({ error: { reason: "not_found" } });
+  });
+
+  it("exports an empty library as a valid, zero-record export", async () => {
+    const harness = makeHarness();
+    const app = makeApp(harness);
+    const res = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library/export?shop_id=${SHOP}&format=json`,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ count: 0, records: [], brand_id: null });
   });
 });
