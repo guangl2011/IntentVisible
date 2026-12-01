@@ -1,0 +1,667 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "intent-library-record-v3.schema.json",
+  "title": "IntentLibraryRecordV3",
+  "description": "Canonical Intent Library record, v3 (correction spec §3, docs/spec/intent-library-correction-spec.md): the v2 record's fields under the library's merchant-review lifecycle, with the F6 coupling removed — monthly_search_volume moves into the demand block because measurement_status describes AI visibility, and search volume is an independent measurement. Demand comes only from a keyword-enrichment run; the priority tier is derived only by intent-engine's derivePriorityTier and is null + unscored with a reason whenever a scoring input is missing. Missing data is null + status, rendered 'not measured' — never 0, never an LLM number.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "intent_id",
+    "intent_version",
+    "scope",
+    "brand_id",
+    "intent_name",
+    "persona_id",
+    "scenario_id",
+    "scenario_type",
+    "buyer_stage",
+    "intent_category",
+    "persona",
+    "pain_point",
+    "country",
+    "language",
+    "prompts",
+    "recommended_content",
+    "landing_urls",
+    "sku_ids",
+    "evidence_urls",
+    "generation_method",
+    "measurement_status",
+    "measurement_source",
+    "visibility_pct",
+    "confidence",
+    "demand",
+    "priority",
+    "review_status",
+    "merchant_edited"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "#/$defs/SchemaVersionV3"
+    },
+    "intent_id": {
+      "$ref": "#/$defs/IntentId",
+      "description": "Stable identifier; survives rewording via semantic dedup so re-runs update rather than duplicate."
+    },
+    "intent_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Bumped on every regeneration of the same intent_id."
+    },
+    "scope": {
+      "enum": ["brand", "product"],
+      "description": "Brand-level or product-level intent."
+    },
+    "brand_id": {
+      "$ref": "#/$defs/BrandId"
+    },
+    "intent_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "persona_id": {
+      "$ref": "#/$defs/PersonaId",
+      "description": "Must resolve in the pinned Marketing Graph version the record was generated from (enforced by the producer and the library store; the pattern keeps it resolvable-in-principle)."
+    },
+    "scenario_id": {
+      "$ref": "#/$defs/ScenarioId",
+      "description": "Must resolve in the pinned Marketing Graph version the record was generated from (enforced by the producer and the library store; the pattern keeps it resolvable-in-principle)."
+    },
+    "scenario_type": {
+      "$ref": "#/$defs/ScenarioType",
+      "description": "Copied from the pinned scenario."
+    },
+    "buyer_stage": {
+      "$ref": "#/$defs/BuyerStageV2"
+    },
+    "intent_category": {
+      "$ref": "#/$defs/IntentCategoryV2",
+      "description": "Canonical taxonomy value — never free text."
+    },
+    "persona": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Required in v3 (optional in v2)."
+    },
+    "pain_point": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Required in v3 (optional in v2)."
+    },
+    "country": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}$",
+      "description": "ISO 3166-1 alpha-2 market."
+    },
+    "language": {
+      "type": "string",
+      "pattern": "^[a-z]{2}$",
+      "description": "ISO 639-1 language code."
+    },
+    "prompts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/PromptEntry"
+      },
+      "description": "Buyer-voice prompts with funnel stage and branding flag; funnel_stage is a separate field from buyer_stage (finding F5)."
+    },
+    "recommended_content": {
+      "$ref": "#/$defs/RecommendedContentV3"
+    },
+    "landing_urls": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "format": "uri",
+        "pattern": "^https?://"
+      },
+      "description": "Landing pages matched by the site-intent run; empty means a coverage gap, rendered as such."
+    },
+    "sku_ids": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/SkuId"
+      }
+    },
+    "evidence_urls": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "format": "uri",
+        "pattern": "^https?://"
+      },
+      "description": "Page evidence this record was derived from; every record carries at least one URL."
+    },
+    "generation_method": {
+      "$ref": "#/$defs/GenerationMethod"
+    },
+    "generation_model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Model identifier and version that produced the record; required for llm_with_page_evidence."
+    },
+    "measurement_status": {
+      "$ref": "#/$defs/MeasurementStatusV2",
+      "description": "Describes AI-visibility measurement only; demand measurement lives in the demand block."
+    },
+    "measurement_source": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Origin of the visibility measurement. Must be null when measurement_status is 'not_measured', non-null when 'simulated' or 'measured'."
+    },
+    "measurement_provenance": {
+      "$ref": "#/$defs/MeasurementProvenance",
+      "description": "Visibility-measurement provenance. Required when measurement_status is 'simulated' or 'measured'; must be absent when 'not_measured'."
+    },
+    "visibility_pct": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Measured (or simulated, under the data mode's label) AI visibility. Must be null when measurement_status is 'not_measured'."
+    },
+    "confidence": {
+      "$ref": "#/$defs/Confidence",
+      "description": "Confidence in page-evidence support for this record — never a conversion prediction."
+    },
+    "opportunity_type": {
+      "enum": ["hypothesis"]
+    },
+    "demand": {
+      "$ref": "#/$defs/DemandBlock"
+    },
+    "priority": {
+      "$ref": "#/$defs/PriorityBlock"
+    },
+    "review_status": {
+      "$ref": "#/$defs/ReviewStatus"
+    },
+    "merchant_edited": {
+      "type": "boolean",
+      "description": "True once a merchant edits text; regeneration must not overwrite edited fields."
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the record was generated; required for llm_with_page_evidence."
+    }
+  },
+  "$defs": {
+    "SchemaVersionV3": {
+      "type": "string",
+      "pattern": "^3\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    },
+    "IntentId": {
+      "type": "string",
+      "pattern": "^int_[a-z0-9_]{1,100}$"
+    },
+    "BrandId": {
+      "type": "string",
+      "pattern": "^brand_[a-z0-9_]{1,100}$"
+    },
+    "SkuId": {
+      "type": "string",
+      "pattern": "^sku_[a-z0-9_]{1,100}$"
+    },
+    "PersonaId": {
+      "type": "string",
+      "pattern": "^persona_[a-z0-9_]{1,100}$"
+    },
+    "ScenarioId": {
+      "type": "string",
+      "pattern": "^scenario_[a-z0-9_]{1,100}$"
+    },
+    "PromptId": {
+      "type": "string",
+      "pattern": "^prompt_[a-z0-9_]{1,100}$"
+    },
+    "BuyerStageV2": {
+      "enum": [
+        "Awareness",
+        "Problem Discovery",
+        "Solution Research",
+        "Vendor Evaluation",
+        "Purchase",
+        "Expansion"
+      ]
+    },
+    "IntentCategoryV2": {
+      "enum": [
+        "Educational",
+        "Pain Point",
+        "Solution Research",
+        "Vendor Comparison",
+        "Pricing",
+        "ROI",
+        "Implementation",
+        "Technical",
+        "Compliance",
+        "Future Trends"
+      ]
+    },
+    "ScenarioType": {
+      "enum": ["daily_pain", "acute_trigger", "final_shelf_comparison"]
+    },
+    "FunnelStage": {
+      "enum": [
+        "category_discovery",
+        "use_case_scenario",
+        "head_to_head_comparison",
+        "trust_support_purchase_validation"
+      ]
+    },
+    "DemandStatus": {
+      "enum": ["measured", "no_data", "not_requested"]
+    },
+    "PriorityStatus": {
+      "enum": ["scored", "unscored"]
+    },
+    "ReviewStatus": {
+      "enum": ["draft", "approved", "rejected", "retired"]
+    },
+    "DemandSource": {
+      "enum": ["dataforseo_measured", null]
+    },
+    "GenerationMethod": {
+      "enum": ["llm_with_page_evidence", "deterministic_extraction", "imported"]
+    },
+    "MeasurementStatusV2": {
+      "enum": ["not_measured", "imported", "simulated", "measured"]
+    },
+    "Confidence": {
+      "enum": ["low", "medium", "high"]
+    },
+    "MeasurementProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "model_id", "date_range"],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Producing source, e.g. 'gemini-2.5-pro' or 'dataforseo'."
+        },
+        "model_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Provider/model that produced the underlying monitoring answers."
+        },
+        "date_range": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to"],
+          "properties": {
+            "from": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "to": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    "PromptEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt_id", "text", "funnel_stage", "branded", "language"],
+      "properties": {
+        "prompt_id": {
+          "$ref": "#/$defs/PromptId"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "funnel_stage": {
+          "$ref": "#/$defs/FunnelStage",
+          "description": "Where the phrasing operates — a separate field from buyer_stage."
+        },
+        "branded": {
+          "type": "boolean",
+          "description": "True when the prompt names the brand or a product."
+        },
+        "language": {
+          "type": "string",
+          "pattern": "^[a-z]{2}$"
+        }
+      }
+    },
+    "DemandBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "keywords",
+        "monthly_search_volume",
+        "cpc",
+        "competition",
+        "status",
+        "source",
+        "enrichment_run_id",
+        "enrichment_version"
+      ],
+      "properties": {
+        "keywords": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": "Demand keywords submitted to the enrichment run; legacy-mapped records carry none."
+        },
+        "monthly_search_volume": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Measured search volume. Non-null only when status is 'measured'; otherwise null — never 0 as a filler."
+        },
+        "cpc": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "Measured cost-per-click; null when the relay returned none."
+        },
+        "competition": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "DataForSEO competition score; upper bound not pinned — the schema records what was measured."
+        },
+        "status": {
+          "$ref": "#/$defs/DemandStatus"
+        },
+        "source": {
+          "$ref": "#/$defs/DemandSource"
+        },
+        "enrichment_run_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "enrichment_version": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "measured"
+              }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "monthly_search_volume": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "source": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "enrichment_run_id": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "enrichment_version": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": ["no_data", "not_requested"]
+              }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "monthly_search_volume": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "PriorityBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tier",
+        "volume_tier",
+        "fit_score",
+        "void_rate_pct",
+        "status"
+      ],
+      "properties": {
+        "tier": {
+          "enum": ["S", "A", "B", null],
+          "description": "Derived only by intent-engine derivePriorityTier; null when unscored."
+        },
+        "volume_tier": {
+          "enum": ["high", "medium", "low", null],
+          "description": "Volume input as a tier, from the measured volume's thresholds; null when volume is not measured."
+        },
+        "fit_score": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Product fit, LLM-estimated from page evidence."
+        },
+        "void_rate_pct": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "status": {
+          "$ref": "#/$defs/PriorityStatus"
+        },
+        "unscored_reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Required when unscored (e.g. 'volume_not_measured', 'gap_not_measured'); must be absent when scored."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "scored"
+              }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "tier": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "volume_tier": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "fit_score": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "void_rate_pct": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "not": {
+              "required": ["unscored_reason"]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "unscored"
+              }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "tier": {
+                "type": "null"
+              }
+            },
+            "required": ["unscored_reason"]
+          }
+        }
+      ]
+    },
+    "RecommendedContentV3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["angle", "required_proof", "recommended_cta"],
+      "properties": {
+        "angle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "required_proof": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Must reference the intent's own on-page evidence, not boilerplate."
+        },
+        "recommended_cta": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "measurement_status": {
+            "const": "not_measured"
+          }
+        },
+        "required": ["measurement_status"]
+      },
+      "then": {
+        "properties": {
+          "measurement_source": {
+            "const": null
+          },
+          "visibility_pct": {
+            "const": null
+          }
+        },
+        "not": {
+          "required": ["measurement_provenance"]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "measurement_status": {
+            "enum": ["simulated", "measured"]
+          }
+        },
+        "required": ["measurement_status"]
+      },
+      "then": {
+        "required": ["measurement_provenance"],
+        "properties": {
+          "measurement_source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "visibility_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "generation_method": {
+            "const": "llm_with_page_evidence"
+          }
+        },
+        "required": ["generation_method"]
+      },
+      "then": {
+        "required": ["generation_model", "generated_at"]
+      }
+    },
+    {
+      "if": {
+        "required": ["priority", "demand"],
+        "properties": {
+          "priority": {
+            "properties": {
+              "volume_tier": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "demand": {
+            "properties": {
+              "status": {
+                "const": "measured"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

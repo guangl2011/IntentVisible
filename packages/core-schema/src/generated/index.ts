@@ -20,6 +20,13 @@ export type { MonitoringRun } from "./monitoring-run.js";
 export type { MetricsSnapshot, CitationShare } from "./metrics-snapshot.js";
 export type { IntentRecordV2, MeasurementProvenance } from "./intent-record-v2.js";
 export type {
+  IntentLibraryRecordV3,
+  DemandBlock,
+  PriorityBlock,
+  PromptEntry,
+  RecommendedContentV3,
+} from "./intent-library-record-v3.js";
+export type {
   MarketingGraph,
   CompetitorNode,
   DemandEstimate,
