@@ -312,6 +312,18 @@ describe("MarketingGraphSchema", () => {
     };
     expect(isRejected(MarketingGraphSchema, graph)).toBe(false);
   });
+
+  it("accepts an optional brand_name and rejects an empty one (FIX-7)", () => {
+    // Absent: legacy graphs predate the field.
+    const without = cloneFixture(exampleMarketingGraph);
+    expect(isRejected(MarketingGraphSchema, without)).toBe(false);
+
+    const named = { ...cloneFixture(exampleMarketingGraph), brand_name: "Anker SOLIX" };
+    expect(ensureParsed(MarketingGraphSchema, named).brand_name).toBe("Anker SOLIX");
+
+    const empty = { ...cloneFixture(exampleMarketingGraph), brand_name: "" };
+    expect(issuePaths(MarketingGraphSchema, empty)).toContain("brand_name");
+  });
 });
 
 describe("IntentRecordV2Schema", () => {

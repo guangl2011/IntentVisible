@@ -70,6 +70,10 @@ export interface MarketingGraph {
    */
   graph_version: number;
   brand_id: BrandId;
+  /**
+   * The brand's real display name, resolved at map build time (FIX-7): Stage A consumes a brandName label and produces none, so the graph row is the storage. Optional — legacy graphs predate it.
+   */
+  brand_name?: string;
   business_model: BusinessModel;
   value_proposition: Trait;
   /**
