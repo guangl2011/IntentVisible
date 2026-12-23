@@ -207,6 +207,28 @@ Implement §3. No other package changes. **Acceptance:** schema + JSON Schema + 
 
 ## 7. Spec amendments
 
+### 2026-12-23 — FIX-8: export field fidelity — human labels and the Branded flag
+
+Amends §4 T7's export shape:
+
+- **Human labels over raw ids.** The v3 export input takes `brandName`
+  (the map's FIX-7 `brand_name`) and a `scenarioDescriptions` lookup
+  (scenario_id → text, from the pinned graph's scenario nodes). `Brand`
+  prints the display name, falling back to the record's `brand_id` only
+  when no name was supplied; `Scenario Context` prints
+  `"<type>: <description>"` for a resolved scenario, and a legacy
+  record's minted id — which resolves to no graph scenario — prints its
+  id labeled `(legacy — no scenario description)` instead of an
+  invented sentence. The caller supplies the lookup (the API route
+  derives it from the pinned map); no export invents a label.
+- **Branded flag per prompt row.** Every YAML/CSV prompt row carries
+  `Branded: true|false` from `PromptEntry.branded`, so a reader sees
+  the gotcha #1 branded-detection status without re-deriving it.
+- **Golden dataset.** The golden test passes competitors, the brand
+  name, and the (empty) scenario lookup to all three renderers — the
+  CSV Competitor Benchmarks column is populated and asserted, and the
+  legacy fallback path stays exercised.
+
 ### 2026-12-23 — FIX-5: the T5 similarity bar is enforced at generation time
 
 Amends §4 T5's acceptance paragraph:

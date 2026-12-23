@@ -25,7 +25,7 @@ import {
 } from "@intentvisible/core-schema";
 import { importSolixJson } from "@intentvisible/intent-importer";
 
-import { renderV3CsvExport, renderV3JsonExport, renderV3YamlExport } from "./v3.js";
+import { renderV3CsvExport, renderV3JsonExport, renderV3YamlExport, parseV3YamlExport } from "./v3.js";
 
 const GOLDEN_DIR = fileURLToPath(new URL("./__golden__", import.meta.url));
 const UPDATE_GOLDENS = process.env.UPDATE_GOLDENS === "1";
@@ -78,6 +78,26 @@ function solixRecords(): IntentLibraryRecordV3[] {
   return cachedRecords;
 }
 
+/**
+ * The display fields a caller resolves outside the record (FIX-8): the
+ * brand's human name and the scenario lookup. The Solix fixture's rows
+ * carry the raw display name — legacy records mint scenario ids no graph
+ * carries, so the lookup stays empty and the export exercises the
+ * labeled legacy fallback.
+ */
+const BRAND_NAME = "Solix";
+const SCENARIO_DESCRIPTIONS: Record<string, string> = {};
+
+/** The export input every golden asserts against — one shared field set. */
+function solixExportInput(): Parameters<typeof renderV3YamlExport>[0] {
+  return {
+    records: solixRecords(),
+    competitors: COMPETITORS,
+    brandName: BRAND_NAME,
+    scenarioDescriptions: SCENARIO_DESCRIPTIONS,
+  };
+}
+
 describe("v3 golden files — Solix dataset → v3 → export", () => {
   it("imports the whole Solix dataset into schema-valid v3 records", () => {
     const records = solixRecords();
@@ -90,37 +110,34 @@ describe("v3 golden files — Solix dataset → v3 → export", () => {
   });
 
   it("YAML export is byte-stable", () => {
-    const records = solixRecords();
-    expectGolden("v3-solix.golden.yaml", renderV3YamlExport({ records, competitors: COMPETITORS }));
+    expectGolden("v3-solix.golden.yaml", renderV3YamlExport(solixExportInput()));
   });
 
   it("JSON export is byte-stable", () => {
-    const records = solixRecords();
-    expectGolden("v3-solix.golden.json", renderV3JsonExport({ records }));
+    expectGolden("v3-solix.golden.json", renderV3JsonExport(solixExportInput()));
   });
 
   it("CSV export is byte-stable", () => {
-    const records = solixRecords();
-    expectGolden("v3-solix.golden.csv", renderV3CsvExport({ records }));
+    expectGolden("v3-solix.golden.csv", renderV3CsvExport(solixExportInput()));
   });
 
   it("re-rendering the same dataset produces identical bytes (determinism)", () => {
-    const records = solixRecords();
     const again = solixV3Records();
-    expect(renderV3YamlExport({ records: again, competitors: COMPETITORS })).toBe(
-      renderV3YamlExport({ records, competitors: COMPETITORS }),
+    expect(renderV3YamlExport({ ...solixExportInput(), records: again })).toBe(
+      renderV3YamlExport(solixExportInput()),
     );
-    expect(renderV3JsonExport({ records: again })).toBe(renderV3JsonExport({ records }));
+    expect(renderV3JsonExport({ ...solixExportInput(), records: again })).toBe(
+      renderV3JsonExport(solixExportInput()),
+    );
   });
 
   it("no export contains a bare number without its provenance label (acceptance)", () => {
-    const records = solixRecords();
     for (const render of [
       (input: Parameters<typeof renderV3YamlExport>[0]) => renderV3YamlExport(input),
       (input: Parameters<typeof renderV3JsonExport>[0]) => renderV3JsonExport(input),
       (input: Parameters<typeof renderV3CsvExport>[0]) => renderV3CsvExport(input),
     ]) {
-      const text = render({ records, competitors: COMPETITORS });
+      const text = render(solixExportInput());
       // Every Visibility value is either the not-measured label or carries
       // its provenance in parentheses; same for Monthly Volume.
       for (const match of text.matchAll(/Visibility: (.+)/g)) {
@@ -132,7 +149,7 @@ describe("v3 golden files — Solix dataset → v3 → export", () => {
       // The JSON export's numbers live only inside the demand/measurement
       // blocks whose status/source fields sit beside them (the v3 schema's
       // own invariant, re-asserted on the export).
-      for (const record of records) {
+      for (const record of solixExportInput().records) {
         if (record.demand.status === "measured") {
           expect(record.demand.source).toBe("dataforseo_measured");
           expect(record.demand.enrichment_run_id).not.toBeNull();
@@ -143,6 +160,65 @@ describe("v3 golden files — Solix dataset → v3 → export", () => {
           expect(record.measurement_source).not.toBeNull();
         }
       }
+    }
+  });
+});
+
+describe("v3 export field fidelity (FIX-8)", () => {
+  it("renders the resolved brand name and a resolved scenario's description sentence", () => {
+    const record = solixRecords()[0]!;
+    const yaml = renderV3YamlExport({
+      records: [record],
+      brandName: "Solix Demo",
+      scenarioDescriptions: {
+        [record.scenario_id]: "No reliable power at the campsite",
+      },
+    });
+    expect(yaml).toContain("Brand: Solix Demo");
+    expect(yaml).not.toContain(`Brand: ${record.brand_id}`);
+    // The description carries ": ", so the emitter quotes the value —
+    // assert on the parsed round-trip, not the raw bytes.
+    const parsed = parseV3YamlExport(yaml);
+    expect(parsed.records).toHaveLength(record.prompts.length);
+    for (const row of parsed.records) {
+      expect(row["Scenario Context"]).toBe(
+        `${record.scenario_type}: No reliable power at the campsite`,
+      );
+      expect(typeof row.Branded).toBe("boolean");
+    }
+  });
+
+  it("labels the legacy fallback for a scenario id no graph carries", () => {
+    const record = solixRecords()[0]!;
+    const yaml = renderV3YamlExport({
+      records: [record],
+      brandName: "Solix Demo",
+      scenarioDescriptions: {},
+    });
+    expect(yaml).toContain(
+      `Scenario Context: ${record.scenario_id} (${record.scenario_type}) (legacy — no scenario description)`,
+    );
+    expect(yaml).not.toContain(
+      `Scenario Context: ${record.scenario_type}: `,
+    );
+  });
+
+  it("CSV carries a non-empty Competitor Benchmarks column and a Branded flag per row", () => {
+    const csv = renderV3CsvExport(solixExportInput());
+    const [header, ...rows] = csv.split("\r\n").filter((line) => line !== "");
+    const columns = (header ?? "").split(",");
+    expect(columns).toContain("Branded");
+    expect(columns).toContain("Competitor Benchmarks");
+    // The fixture's fields carry no commas, so column positions are
+    // split-safe here; the branded column sits between Language and
+    // Country, the competitor column before Source.
+    const brandedIndex = columns.indexOf("Branded");
+    const competitorIndex = columns.indexOf("Competitor Benchmarks");
+    expect(rows).toHaveLength(5); // one per prompt
+    for (const row of rows) {
+      const cells = row.split(",");
+      expect(["true", "false"]).toContain(cells[brandedIndex]);
+      expect(cells[competitorIndex]).toBe("EcoFlow; Jackery");
     }
   });
 });
