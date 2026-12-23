@@ -458,6 +458,21 @@ describe("v3 generation, review and lifecycle fields", () => {
     ).toBe(true);
   });
 
+  it("keeps prompts_input_digest optional (FIX-3: the T5 skip-policy input)", () => {
+    const bare = IntentLibraryRecordV3Schema.parse(exampleIntentLibraryRecordV3);
+    expect(bare.prompts_input_digest).toBeUndefined();
+
+    const digested = IntentLibraryRecordV3Schema.parse({
+      ...exampleIntentLibraryRecordV3,
+      prompts_input_digest: "a".repeat(64),
+    });
+    expect(digested.prompts_input_digest).toBe("a".repeat(64));
+
+    expect(() =>
+      IntentLibraryRecordV3Schema.parse({ ...exampleIntentLibraryRecordV3, prompts_input_digest: 42 }),
+    ).toThrow();
+  });
+
   it("keeps stale optional and boolean (FIX-2: the merchant-retire flag)", () => {
     // Absent on every record that was never flagged — not a required field.
     const bare = IntentLibraryRecordV3Schema.parse(mutableExample());

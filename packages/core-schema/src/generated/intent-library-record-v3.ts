@@ -125,6 +125,10 @@ export type IntentLibraryRecordV3 = {
    */
   stale?: boolean;
   /**
+   * FIX-3: the digest of the T5 prompt-generation inputs (intent name, pain point, scenario anchors, competitor names, landing URLs) taken when the record's prompts were last generated. Absent on records whose prompts predate the field. A stored digest that differs from the current inputs' digest means the prompts may be stale — the skip policy consults it; nothing else reads it.
+   */
+  prompts_input_digest?: string;
+  /**
    * When the record was generated; required for llm_with_page_evidence.
    */
   generated_at?: string;
