@@ -24,6 +24,9 @@ export interface MarketingMapEntry {
   /** The inventory run pinned into the map — null when none existed. */
   inventoryRunId: string | null;
   inventoryVersion: number | null;
+  /** The market the map was modeled for (FIX-7) — null on pre-FIX-7 maps. */
+  country: string | null;
+  language: string | null;
   map: StoredMarketingMap;
   createdAt: string;
 }
@@ -59,6 +62,8 @@ export class DrizzleMarketingMapStore implements MarketingMapStore {
       kbVersion: row.kbVersion,
       inventoryRunId: row.inventoryRunId,
       inventoryVersion: row.inventoryVersion,
+      country: row.country,
+      language: row.language,
       map: parseStoredMap(JSON.parse(row.graph)),
       createdAt: row.createdAt,
     };
@@ -79,6 +84,8 @@ export class DrizzleMarketingMapStore implements MarketingMapStore {
       kbVersion: entry.kbVersion,
       inventoryRunId: entry.inventoryRunId,
       inventoryVersion: entry.inventoryVersion,
+      country: entry.country,
+      language: entry.language,
       graph: JSON.stringify(entry.map.kind === "core" ? entry.map.graph : entry.map.raw),
       createdAt: entry.createdAt,
     });

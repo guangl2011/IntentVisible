@@ -19,6 +19,8 @@ import { MarketingGraphSchema } from "@intentvisible/core-schema";
 
 import type { BrandKnowledgeContent } from "../brand-knowledge/types.js";
 import { parseStoredMap } from "./graph.js";
+import { brandAliases, readKbBrandName } from "./generate.js";
+import { resolveMarket } from "./market.js";
 import { MarketingMapPipeline, type MarketingMapPipelineDeps } from "./pipeline.js";
 import type { MarketingMapEntry, MarketingMapStore } from "./store.js";
 import { registerMarketingMapRoutes } from "./routes.js";
@@ -174,6 +176,11 @@ describe("MarketingMapPipeline.generate — PSI modeling over the KB", () => {
     expect(entry?.kbVersion).toBe(3);
     expect(entry?.inventoryRunId).toBe("inv_map_test");
     expect(entry?.inventoryVersion).toBe(2);
+    // FIX-7: the resolved brand name and the market ride the row.
+    expect(entry?.country).toBe("US");
+    expect(entry?.language).toBe("en");
+    expect(outcome.map.brand_name).toBe("Solix Demo");
+    expect(outcome.brandAliases).toEqual(["Solix Demo", "Solix", "Demo"]);
     // Provenance tells the truth: the modeling model id on every persona.
     for (const persona of outcome.map.personas) {
       expect(persona.provenance.source).toBe(MODEL);
@@ -276,6 +283,80 @@ describe("MarketingMapPipeline.generate — typed failures and warn-only gaps", 
   });
 });
 
+describe("FIX-7 — brand name, aliases, and shop-configured market", () => {
+  it("readKbBrandName: the full first line under '# Brand Profile' specifically, trimmed at a separator", () => {
+    // The acceptance pair: "Anker SOLIX — portable power…" → "Anker SOLIX".
+    expect(readKbBrandName("# Brand Profile\nAnker SOLIX — portable power stations", "host")).toBe("Anker SOLIX");
+    expect(readKbBrandName("# Brand Profile\nAnker SOLIX. Portable power for camping.", "host")).toBe("Anker SOLIX");
+    expect(readKbBrandName("# Brand Profile\nAnker SOLIX - portable power", "host")).toBe("Anker SOLIX");
+    // Multi-word names are never cut to one word.
+    expect(readKbBrandName("# Brand Profile\nAnker SOLIX", "host")).toBe("Anker SOLIX");
+    // NOT any H1 — a different heading falls back to the host.
+    expect(readKbBrandName("# Some Other Heading\nAnker SOLIX — portable power", "fallback.example")).toBe(
+      "fallback.example",
+    );
+    // A missing heading falls back to the host.
+    expect(readKbBrandName("no heading at all", "fallback.example")).toBe("fallback.example");
+  });
+
+  it("brandAliases: every token sequence of the full name, longest first", () => {
+    expect(brandAliases("Anker SOLIX")).toEqual(["Anker SOLIX", "Anker", "SOLIX"]);
+    expect(brandAliases("Solix Demo")).toEqual(["Solix Demo", "Solix", "Demo"]);
+    expect(brandAliases("Solo")).toEqual(["Solo"]);
+    expect(brandAliases("  ")).toEqual([]);
+  });
+
+  it("resolveMarket: shop config first; US/en last with fellBack — never a half-configured mix", () => {
+    expect(resolveMarket({ country: "AU", language: "en" })).toEqual({
+      country: "AU",
+      language: "en",
+      fellBack: false,
+    });
+    expect(resolveMarket(null)).toEqual({ country: "US", language: "en", fellBack: true });
+    expect(resolveMarket({ country: null, language: "en" })).toEqual({
+      country: "US",
+      language: "en",
+      fellBack: true,
+    });
+    expect(resolveMarket({ country: "au", language: "en" })).toEqual({
+      country: "US",
+      language: "en",
+      fellBack: true,
+    });
+  });
+
+  it("a shop configured AU/en produces a map modeled for AU/en — the acceptance flow", async () => {
+    const store = new MemoryMapStore();
+    const logged: string[] = [];
+    const outcome = expectOk(
+      await makePipeline(store, {
+        readShopMarket: async () => ({ country: "AU", language: "en" }),
+        log: (event) => logged.push(event),
+      }).generate(SHOP),
+    );
+    // The map's market is the shop's configuration, not the US/en default.
+    expect(outcome.market).toEqual({ country: "AU", language: "en" });
+    const entry = await store.current(SHOP);
+    expect(entry?.country).toBe("AU");
+    expect(entry?.language).toBe("en");
+    // A configured market never logs the fallback warning.
+    expect(logged.some((event) => event.includes("falling back"))).toBe(false);
+  });
+
+  it("an unconfigured shop falls back to US/en with a logged warning — never silent", async () => {
+    const store = new MemoryMapStore();
+    const logged: string[] = [];
+    const outcome = expectOk(
+      await makePipeline(store, {
+        readShopMarket: async () => null,
+        log: (event) => logged.push(event),
+      }).generate(SHOP),
+    );
+    expect(outcome.market).toEqual({ country: "US", language: "en" });
+    expect(logged.some((event) => event.includes("not configured") && event.includes("falling back"))).toBe(true);
+  });
+});
+
 describe("parseStoredMap — the read-time migrator", () => {
   it("reads a generated core-schema graph back as current", async () => {
     const store = new MemoryMapStore();
@@ -320,6 +401,8 @@ describe("marketing-map routes", () => {
                 shopDomain: "map-test.myshopify.com",
                 isDemo: false,
                 installedAt: FIXED_NOW,
+                country: "US",
+                language: "en",
               }
             : null,
       },
@@ -439,6 +522,8 @@ describe("marketing-map routes", () => {
       kbVersion: KB.version,
       inventoryRunId: null,
       inventoryVersion: null,
+      country: null,
+      language: null,
       map: parseStoredMap(legacyPayload),
       createdAt: FIXED_NOW,
     });

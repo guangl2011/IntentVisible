@@ -22,7 +22,8 @@ import type { Clock } from "@intentvisible/url-extractor";
 
 import type { BrandKnowledgeContent } from "../brand-knowledge/types.js";
 import type { ProductInventoryRun } from "../product-inventory/types.js";
-import { readKbBrandName } from "./generate.js";
+import { brandAliases, readKbBrandName } from "./generate.js";
+import { DEFAULT_MARKET, resolveMarket } from "./market.js";
 import type { MarketingMapStore } from "./store.js";
 
 /** The shop's stable KB read — the BrandKnowledgePipeline.readContent seam. */
@@ -31,10 +32,15 @@ export type BrandKnowledgeReader = (shopId: string) => Promise<BrandKnowledgeCon
 /** The shop's latest inventory read — the ProductInventoryStore.latest seam. */
 export type ProductInventoryReader = (shopId: string) => Promise<ProductInventoryRun | null>;
 
+/** The shop row read — the market configuration source (FIX-7). */
+export type ShopMarketReader = (shopId: string) => Promise<{ country: string | null; language: string | null } | null>;
+
 export interface MarketingMapPipelineDeps {
   mapStore: MarketingMapStore;
   readBrandKnowledge: BrandKnowledgeReader;
   readProductInventory: ProductInventoryReader;
+  /** FIX-7: the shop's configured market. Unwired means unconfigured — the US/en fallback logs. */
+  readShopMarket?: ShopMarketReader;
   adapter: LlmAdapter;
   clock: Clock;
   log?: (event: string) => void;
@@ -56,6 +62,10 @@ export type MarketingMapGenerateOutcome =
       warnings: MarketingMapWarning[];
       /** The A.2 modeling model id — the graph's provenance source. */
       model: string;
+      /** FIX-7: the market the map was modeled for — the library chain copies it. */
+      market: { country: string; language: string };
+      /** FIX-7: the resolved brand name's alias list for the branded detectors. */
+      brandAliases: string[];
     }
   | {
       ok: false;
@@ -81,6 +91,7 @@ export class MarketingMapPipeline {
   private readonly mapStore: MarketingMapStore;
   private readonly readBrandKnowledge: BrandKnowledgeReader;
   private readonly readProductInventory: ProductInventoryReader;
+  private readonly readShopMarket: ShopMarketReader | null;
   private readonly adapter: LlmAdapter;
   private readonly clock: Clock;
   private readonly log: (event: string) => void;
@@ -89,6 +100,7 @@ export class MarketingMapPipeline {
     this.mapStore = deps.mapStore;
     this.readBrandKnowledge = deps.readBrandKnowledge;
     this.readProductInventory = deps.readProductInventory;
+    this.readShopMarket = deps.readShopMarket ?? null;
     this.adapter = deps.adapter;
     this.clock = deps.clock;
     this.log = deps.log ?? ((_event: string) => {});
@@ -145,6 +157,17 @@ export class MarketingMapPipeline {
         regenerated: false,
         warnings: [],
         model: currentGraph.provenance.source,
+        // The cached map's own market and the aliases of its stored
+        // brand_name — re-derived, not re-modeled.
+        market: {
+          country: currentEntry.country ?? DEFAULT_MARKET.country,
+          language: currentEntry.language ?? DEFAULT_MARKET.language,
+        },
+        brandAliases: brandAliases(
+          currentGraph !== null && currentGraph.brand_name !== undefined
+            ? currentGraph.brand_name
+            : readKbBrandName(kb.markdown, kb.source),
+        ),
       };
     }
 
@@ -161,14 +184,24 @@ export class MarketingMapPipeline {
 
     const siteRoot = /^https?:\/\//.test(kb.source) ? kb.source : `https://${kb.source}`;
     const brandName = readKbBrandName(kb.markdown, siteRoot);
+    // FIX-7: the market comes from the shop's Settings configuration; an
+    // unconfigured shop falls back to US/en with a logged warning — never
+    // a silent default. The KB carries no market field.
+    const market = resolveMarket(this.readShopMarket === null ? null : await this.readShopMarket(shopId));
+    if (market.fellBack) {
+      this.log(
+        `market for ${shopId} is not configured (Settings) — falling back to ${market.country}/${market.language}`,
+      );
+    }
     const stageA = await runKbStageA(
       {
         brandId: brandIdFor(shopId),
         brandName,
-        // The KB surface's research context is US-English; the KB is the
-        // evidence source and carries no market field.
-        country: "US",
-        language: "en",
+        // FIX-7: the resolved name is stored on the graph — the map row is
+        // its storage, since Stage A consumes the label and produces none.
+        brandDisplayName: brandName,
+        country: market.country,
+        language: market.language,
         graphVersion: await this.mapStore.nextVersion(shopId),
         generatedAt: this.clock.isoNow(),
         evidence: {
@@ -217,6 +250,10 @@ export class MarketingMapPipeline {
       kbVersion: kb.version,
       inventoryRunId: inventoryRun === null ? null : inventoryRun.id,
       inventoryVersion: inventoryRun === null ? null : inventoryRun.version,
+      // FIX-7: the market the map was modeled for rides the row —
+      // downstream consumers read it instead of re-deriving.
+      country: market.country,
+      language: market.language,
       map: { kind: "core" as const, graph },
       createdAt: this.clock.isoNow(),
     };
@@ -225,7 +262,15 @@ export class MarketingMapPipeline {
       `marketing map generated for ${shopId}: version ${entry.version} from kb ${entry.kbId} v${entry.kbVersion}` +
         (entry.inventoryRunId === null ? " (no inventory run pinned)" : `, inventory ${entry.inventoryRunId} v${entry.inventoryVersion}`),
     );
-    return { ok: true, map: graph, regenerated: true, warnings, model: stageA.model };
+    return {
+      ok: true,
+      map: graph,
+      regenerated: true,
+      warnings,
+      model: stageA.model,
+      market: { country: market.country, language: market.language },
+      brandAliases: brandAliases(brandName),
+    };
   }
 }
 
