@@ -110,7 +110,7 @@ export default function BuyerIntentDetailPage() {
     <>
       <BackLink href="/plugin/intents" label={t.backTo.intents} />
       <h1>{t.intentDetail.title}</h1>
-      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
+      {result?.ok ? <DemoBanner dataSource={result.data.dataSource} /> : null}
       {result?.ok ? <DataModeHeader dataMode={result.data.dataMode} /> : null}
       {binding === null || result === null || intentId === "" ? (
         <LoadingPanel label={t.simLabels.loadingIntent} />

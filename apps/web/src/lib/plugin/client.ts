@@ -5,9 +5,11 @@
  * the base URL comes from the environment. No Prisma, no direct DB access —
  * the same hard constraint the Shopify and pipeline pages run under.
  *
- * Every response carries a `data_mode` header naming the mode of the served
- * data; this client reads it and hands it back with the payload, so every
- * page can render the simulated/measured separation next to the numbers.
+ * Every response carries an `x-data-source` header naming the composition
+ * that served it (fixtures or live — the Demo banner's flag), and most
+ * routes add a `data_mode` header naming how the data was produced (the
+ * Intent Library routes send none — per-record provenance only). This
+ * client reads both and hands them back with the payload.
  */
 
 import { NetworkError, NotFoundError, UnexpectedStatusError } from "@intentvisible/client";
@@ -25,6 +27,7 @@ import type {
   MarketingMapResponse,
   MatchPayload,
   OverviewPayload,
+  PluginDataSource,
   ProductInventoryPayload,
   RunDataMode,
   SiteIntentResponse,
@@ -48,9 +51,21 @@ export interface IntentLibraryPatchBody {
   review_status?: "draft" | "approved" | "rejected" | "retired";
 }
 
-/** A payload plus the data mode the API served it in. */
+/** A payload plus the data mode and data source the API served it in. */
 export interface PluginRead<T> {
-  dataMode: RunDataMode;
+  /**
+   * The response's `data_mode` header — null when the route sends none.
+   * FIX-6: the Intent Library routes send no data_mode (their provenance
+   * is per record and per field), and a missing header is never guessed
+   * into a mode. The Demo banner does NOT key on this — see dataSource.
+   */
+  dataMode: RunDataMode | null;
+  /**
+   * The response's `x-data-source` header: fixtures or live. Absent means
+   * live — the conservative reading (no Demo banner on an unflagged
+   * response); every current plugin route stamps it.
+   */
+  dataSource: PluginDataSource;
   payload: T;
 }
 
@@ -127,9 +142,16 @@ function isErrorEnvelope(body: unknown): body is ErrorEnvelope {
   );
 }
 
-function dataModeFrom(headers: Headers): RunDataMode {
+function dataModeFrom(headers: Headers): RunDataMode | null {
   const raw = headers.get("data_mode");
+  if (raw === null) {
+    return null;
+  }
   return raw === "provider_measured" ? "provider_measured" : "llm_simulated";
+}
+
+function dataSourceFrom(headers: Headers): PluginDataSource {
+  return headers.get("x-data-source") === "fixtures" ? "fixtures" : "live";
 }
 
 /**
@@ -144,7 +166,11 @@ async function pluginFetch<T>(baseUrl: string, path: string, init: RequestInit):
     throw new NetworkError("connection failed", { cause });
   }
   if (response.ok) {
-    return { dataMode: dataModeFrom(response.headers), payload: (await response.json()) as T };
+    return {
+      dataMode: dataModeFrom(response.headers),
+      dataSource: dataSourceFrom(response.headers),
+      payload: (await response.json()) as T,
+    };
   }
   const body: unknown = await response.json().catch(() => null);
   const detail = isErrorEnvelope(body) ? `${body.error.reason}: ${body.error.detail}` : `status ${response.status}`;
@@ -168,7 +194,7 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
       const read = await get<{ shop_id: string; intents: BuyerIntentPayload[] }>(
         `/v1/plugin/shops/${shopId}/intents`,
       )();
-      return { dataMode: read.dataMode, payload: read.payload.intents };
+      return { dataMode: read.dataMode, dataSource: read.dataSource, payload: read.payload.intents };
     },
     intent: (shopId, intentId) => get<BuyerIntentPayload>(`/v1/plugin/shops/${shopId}/intents/${intentId}`)(),
     attribution: (shopId) => get<AttributionPayload>(`/v1/plugin/shops/${shopId}/attribution`)(),

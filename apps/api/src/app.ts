@@ -100,6 +100,18 @@ export interface ApiDeps {
   keywordEnrichment?: KeywordEnrichmentDeps;
 
   /**
+   * FIX-6: which data source the composed plugin surfaces serve —
+   * "fixtures" (the dev-fixture-server demo composition) or "live"
+   * (server.ts and dev-live-server: real reads over real stores).
+   * Stamped as the `x-data-source` response header on every /v1/plugin
+   * route, error responses included; the web Demo banner keys on exactly
+   * this flag. Required whenever any plugin surface is composed — a
+   * composition that mounts one without naming its data source is a
+   * build-time error, never a silently unbannered demo.
+   */
+  pluginDataSource?: "fixtures" | "live";
+
+  /**
    * When the Intent Library surface is composed (live mode), the
    * /v1/plugin/intent-library routes mount: async T2→T3 generation,
    * filtered library reads with facets and pinned versions, the evidence
@@ -212,6 +224,38 @@ export function buildApp(deps: ApiDeps): FastifyInstance {
   app.setNotFoundHandler((_request, reply) => {
     return fail(reply, 404, "not_found", "unknown route");
   });
+
+  // FIX-6: every /v1/plugin response names its data source — `x-data-source:
+  // fixtures | live` — so a client can tell the demo composition from a real
+  // deployment without inferring it from payload shapes. Stamped onSend so
+  // error responses carry it too. Mounting a plugin surface without naming
+  // the source is a composition bug: fail loudly here, never silently serve
+  // an unbannered demo.
+  const pluginSurfaceComposed =
+    deps.plugin !== undefined ||
+    deps.brandKnowledge !== undefined ||
+    deps.marketingMap !== undefined ||
+    deps.siteVisibility !== undefined ||
+    deps.siteAudit !== undefined ||
+    deps.productInventory !== undefined ||
+    deps.siteIntent !== undefined ||
+    deps.keywordEnrichment !== undefined ||
+    deps.intentLibrary !== undefined;
+  if (pluginSurfaceComposed) {
+    if (deps.pluginDataSource === undefined) {
+      throw new Error(
+        "buildApp: a plugin surface is composed but pluginDataSource is unset — " +
+          'pass "fixtures" or "live" so every /v1/plugin response names its data source',
+      );
+    }
+    const pluginDataSource = deps.pluginDataSource;
+    app.addHook("onSend", async (request, reply, payload) => {
+      if (request.url.startsWith("/v1/plugin/")) {
+        reply.header("x-data-source", pluginDataSource);
+      }
+      return payload;
+    });
+  }
 
   // Last resort: an escaped error must still be typed, never a raw 500.
   // Parser errors arrive with a statusCode (400 for malformed JSON) —

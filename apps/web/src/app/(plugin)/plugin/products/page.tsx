@@ -9,6 +9,7 @@ import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
 import type {
   IntentLibraryRecordPayload,
+  PluginDataSource,
   ProductInventoryPayload,
   SiteIntentRunPayload,
 } from "../../../../lib/plugin/types";
@@ -34,7 +35,7 @@ interface ProductsData {
   siteIntent: SiteIntentRunPayload | null;
   /** The v3 library records — the intent column joins against these. */
   library: IntentLibraryRecordPayload[];
-  dataMode: "llm_simulated" | "provider_measured";
+  dataSource: PluginDataSource;
 }
 
 function loadInventoryData(shopId: string): Promise<LoadResult<ProductsData>> {
@@ -62,7 +63,7 @@ function loadInventoryData(shopId: string): Promise<LoadResult<ProductsData>> {
         inventory: read.payload,
         siteIntent: matchRead === null ? null : matchRead.payload.run,
         library: libraryRead === null ? [] : libraryRead.payload.records,
-        dataMode: read.dataMode,
+        dataSource: read.dataSource,
       };
     } catch (error) {
       // The inventory read's typed 404 means "no run yet" — the conservative
@@ -70,7 +71,7 @@ function loadInventoryData(shopId: string): Promise<LoadResult<ProductsData>> {
       // mode comes from a real read, never a default guess.
       if (error instanceof NotFoundError) {
         const modeRead = await getPluginClient().intentLibrary(shopId);
-        return { inventory: null, siteIntent: null, library: [], dataMode: modeRead.dataMode };
+        return { inventory: null, siteIntent: null, library: [], dataSource: modeRead.dataSource };
       }
       throw error;
     }
@@ -125,7 +126,7 @@ export default function ProductsPage() {
       <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.products.title}</h1>
       <p className="muted">{t.products.intro}</p>
-      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
+      {result?.ok ? <DemoBanner dataSource={result.data.dataSource} /> : null}
 
       <ProductInventoryView
         loaded={result}

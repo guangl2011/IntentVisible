@@ -27,7 +27,7 @@ export default function SiteAuditPage() {
     (shopId: string) =>
       loadPlugin(async () => {
         const read = await getPluginClient().siteAudit(shopId);
-        return { report: read.payload, dataMode: read.dataMode };
+        return { report: read.payload, dataSource: read.dataSource };
       }),
     [],
   );
@@ -38,7 +38,7 @@ export default function SiteAuditPage() {
       <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.siteAudit.title}</h1>
       <p className="muted">{t.siteAudit.intro}</p>
-      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
+      {result?.ok ? <DemoBanner dataSource={result.data.dataSource} /> : null}
       {result === null ? (
         <PluginLoading what={t.siteAudit.title} />
       ) : result.ok ? (

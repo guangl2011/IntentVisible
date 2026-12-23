@@ -80,7 +80,7 @@ const FAILED: BrandKnowledgeStateResponse = {
 };
 
 function ok(state: BrandKnowledgeStateResponse) {
-  return { ok: true as const, data: { state, dataMode: "llm_simulated" as const } };
+  return { ok: true as const, data: { state, dataSource: "fixtures" as const } };
 }
 
 const noopProps = {
@@ -116,7 +116,9 @@ describe("BrandKnowledgeView", () => {
     expect(html).toContain("generated_from_site");
     expect(html).toContain("solix-demo.myshopify.com");
     expect(html).toContain("4812");
-    expect(html).toContain("llm_simulated");
+    // FIX-6: the honest served label is the data source, never a guessed
+    // data_mode (the brand-knowledge routes send no data_mode header).
+    expect(html).toContain("Data source: <span class=\"mono\" data-testid=\"kb-data-source\">fixtures</span>");
     expect(html).toContain("RV boondocker");
     expect(html).toContain("Re-run site research");
   });

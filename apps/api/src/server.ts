@@ -117,6 +117,8 @@ async function main(): Promise<void> {
     libraryStore,
     shopifyStore: shopifyDeps?.store,
     ...livePluginDeps,
+    // FIX-6: the real entrypoint — every /v1/plugin response names itself live.
+    pluginDataSource: "live",
   });
   if (shopifyDeps !== null) {
     registerShopifyRoutes(app, shopifyDeps);
@@ -319,7 +321,6 @@ async function livePluginDepsFromEnv(
         const run = await enrichmentStore.latest(shopId);
         return run === null ? null : { id: run.id, version: run.version };
       },
-      dataMode: "provider_measured",
     },
     siteIntent: {
       shops,

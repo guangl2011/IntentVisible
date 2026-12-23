@@ -42,7 +42,7 @@ export default function LibraryPage() {
     <>
       <h1>{t.library.title}</h1>
       <p className="muted">{t.library.intro}</p>
-      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
+      {result?.ok ? <DemoBanner dataSource={result.data.dataSource} /> : null}
       {result !== null && !result.ok ? <ErrorPanel message={result.error.message} /> : null}
       <div className="iv-module-grid">
         {cards.map((card) => (

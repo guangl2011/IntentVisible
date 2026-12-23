@@ -6,7 +6,7 @@ import { useCallback, useState } from "react";
 import { ErrorPanel, LoadingPanel } from "../../../(dashboard)/components/panels";
 import type { Dictionary } from "../../../../lib/plugin/i18n/dictionary";
 import type { LoadResult } from "../../../../lib/plugin/load";
-import type { BrandKnowledgeStateResponse, RunDataMode } from "../../../../lib/plugin/types";
+import type { BrandKnowledgeStateResponse, PluginDataSource } from "../../../../lib/plugin/types";
 import { MarkdownPreview } from "./markdown-preview";
 import { BlindSpotFooter, EmptyWithWhy } from "./red-lines";
 
@@ -20,7 +20,7 @@ import { BlindSpotFooter, EmptyWithWhy } from "./red-lines";
  */
 
 export interface BrandKnowledgeViewProps {
-  loaded: LoadResult<{ state: BrandKnowledgeStateResponse; dataMode: RunDataMode }> | null;
+  loaded: LoadResult<{ state: BrandKnowledgeStateResponse; dataSource: PluginDataSource }> | null;
   generating: boolean;
   generateError: string | null;
   onGenerate: () => void;
@@ -78,7 +78,7 @@ export function BrandKnowledgeView({
 }: BrandKnowledgeViewProps) {
   const st = t.brandKnowledge;
   const state = loaded?.ok ? loaded.data.state : null;
-  const dataMode = loaded?.ok ? loaded.data.dataMode : null;
+  const dataSource = loaded?.ok ? loaded.data.dataSource : null;
   const job = state?.job ?? null;
   // The typed failure: a terminal job error, shown in place — never silent.
   const jobError = job !== null && job.status === "failed" ? job.error : null;
@@ -193,8 +193,8 @@ export function BrandKnowledgeView({
                   {st.provenanceLabel}: <span className="mono" data-testid="kb-provenance">{state.kb.provenance}</span> ·{" "}
                   {st.sourceLabel}: <span className="mono">{state.kb.source}</span> · {st.charsLabel}:{" "}
                   <span className="mono">{state.kb.char_count}</span> · {st.updatedLabel}:{" "}
-                  <span className="mono">{state.kb.created_at}</span> · {st.modeLabel}:{" "}
-                  <span className="mono">{dataMode}</span>
+                  <span className="mono">{state.kb.created_at}</span> · {st.dataSourceLabel}:{" "}
+                  <span className="mono" data-testid="kb-data-source">{dataSource}</span>
                 </p>
                 {generateError !== null ? <ErrorPanel message={generateError} /> : null}
                 <button type="button" className="primary" data-testid="kb-regenerate" disabled={generating} onClick={onGenerate}>
