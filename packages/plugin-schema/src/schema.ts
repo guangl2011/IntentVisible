@@ -535,3 +535,32 @@ export const intentLibraryAudit = sqliteTable(
     index("intent_library_audit_shop_intent_idx").on(table.shopId, table.intentId),
   ],
 );
+
+/**
+ * FIX-10 — persisted Intent Library generation jobs (R11): one row per
+ * job, rewritten in place as the chain progresses, so a job id survives a
+ * server restart and a poll after restart returns the real record instead
+ * of a 404. The payload is the full IntentLibraryJobRecord JSON; the
+ * indexed columns mirror what the routes and the boot sweep read
+ * (active-job guard, latest-for-shop, interrupted-job recovery). Steps
+ * and warnings live inside the payload — the chain's step list is fixed,
+ * and only the sweep needs a column-level filter (status).
+ */
+export const intentLibraryJobs = sqliteTable(
+  "intent_library_jobs",
+  {
+    /** The chain's job_id — the routes' public identifier. */
+    id: text("id").primaryKey(),
+    shopId: text("shop_id").notNull(),
+    /** queued | running | complete | failed — mirrors the payload's status. */
+    status: text("status").notNull(),
+    /** Validated IntentLibraryJobRecord JSON. */
+    payload: text("payload").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("intent_library_jobs_shop_idx").on(table.shopId),
+    index("intent_library_jobs_shop_status_idx").on(table.shopId, table.status),
+  ],
+);

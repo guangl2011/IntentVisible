@@ -73,6 +73,32 @@ describe("migration 0009 — shop market columns (FIX-7)", () => {
   });
 });
 
+describe("migration 0010 — persisted intent-library jobs (FIX-10)", () => {
+  it("up: creates the jobs table with the tenant scoping and the sweep's status filter", async () => {
+    const columns = await db.$client.execute(`PRAGMA table_info(intent_library_jobs)`);
+    const names = columns.rows.map((row) => String(row.name));
+    expect(names).toEqual(
+      expect.arrayContaining(["id", "shop_id", "status", "payload", "created_at", "updated_at"]),
+    );
+    const indexes = await db.$client.execute(
+      `SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='intent_library_jobs'`,
+    );
+    const indexSql = indexes.rows.map((row) => String(row.sql)).join("\n");
+    expect(indexSql).toContain("shop_id");
+    expect(indexSql).toContain("status");
+  });
+
+  it("down: dropping the table returns the schema to its 0009 shape", async () => {
+    // The down path of 0010: the table is new — drop it. No pre-existing
+    // table loses a column.
+    await db.$client.execute(`DROP TABLE intent_library_jobs`);
+    const tables = await db.$client.execute(
+      `SELECT name FROM sqlite_master WHERE type='table' AND name='intent_library_jobs'`,
+    );
+    expect(tables.rows).toHaveLength(0);
+  });
+});
+
 describe("tenant isolation", () => {
   it("carries shop_id on every table (structural, per design §1.5)", () => {
     for (const table of [
@@ -83,6 +109,7 @@ describe("tenant isolation", () => {
       schema.orders,
       schema.commissionEntries,
       schema.affiliateVisits,
+      schema.intentLibraryJobs,
     ]) {
       const columns = Object.keys(table);
       expect(columns.length, "table must expose columns").toBeGreaterThan(0);
