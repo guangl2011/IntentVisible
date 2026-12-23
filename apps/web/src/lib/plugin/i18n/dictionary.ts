@@ -841,6 +841,18 @@ const en = {
       zh: "中文",
       pickerLabel: "Plugin language",
     },
+    market: {
+      title: "Target market",
+      body: "The country and language every generation (Marketing Map, Intent Library, prompts) runs for. Unset markets fall back to US/English — the fallback is logged, never silent.",
+      countryLabel: "Country code (ISO 3166-1, e.g. US, AU, DE)",
+      languageLabel: "Language code (ISO 639-1, e.g. en, de)",
+      save: "Save market",
+      clear: "Clear",
+      saved: "Market saved — the next generation runs for {country}/{language}.",
+      cleared: "Market cleared — generation falls back to US/en until you set one.",
+      current: (country: string | null, language: string | null) =>
+        country !== null && language !== null ? `Configured: ${country}/${language}` : "Not configured — generation falls back to US/en.",
+    },
     links: {
       integrations: "Connection states for Shopify, Nango, and treg.to — what each connection is allowed to see.",
       billing: "Rates, reconciliation windows, and the billing plan summary.",
@@ -1956,6 +1968,18 @@ export const zh: Dictionary = {
       en: "English",
       zh: "中文",
       pickerLabel: "插件语言",
+    },
+    market: {
+      title: "目标市场",
+      body: "每次生成（营销地图、意图库、提示词）所针对的国家与语言。未设置时回退到美区/英文——回退会记录日志，绝不静默。",
+      countryLabel: "国家代码（ISO 3166-1，如 US、AU、DE）",
+      languageLabel: "语言代码（ISO 639-1，如 en、de）",
+      save: "保存市场",
+      clear: "清除",
+      saved: "市场已保存——下一次生成将面向 {country}/{language}。",
+      cleared: "市场已清除——在设置之前，生成将回退到 US/en。",
+      current: (country: string | null, language: string | null) =>
+        country !== null && language !== null ? `已配置：${country}/${language}` : "未配置——生成将回退到 US/en。",
     },
     links: {
       integrations: "Shopify、Nango 与 treg.to 的连接状态——每个连接各能看到什么。",

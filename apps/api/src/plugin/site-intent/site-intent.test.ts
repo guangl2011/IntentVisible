@@ -118,6 +118,8 @@ function mapFixture(version = 1): MarketingMapEntry {
     kbVersion: 3,
     inventoryRunId: `inv_${version}`,
     inventoryVersion: version,
+    country: "US",
+    language: "en",
     map: { kind: "core", graph: mapGraph() },
     createdAt: FIXED_NOW,
   };
@@ -352,6 +354,8 @@ describe("POST /v1/plugin/site-intent/match + GET /v1/plugin/site-intent", () =>
                 shopDomain: "intent-test.myshopify.com",
                 isDemo: false,
                 installedAt: FIXED_NOW,
+                country: "US",
+                language: "en",
               }
             : null,
       },

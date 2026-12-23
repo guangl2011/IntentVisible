@@ -30,6 +30,14 @@ export const shops = sqliteTable("shops", {
   /** Demo seed flag — demo rows never mix with live merchant data. */
   isDemo: integer("is_demo", { mode: "boolean" }).notNull().default(false),
   installedAt: text("installed_at").notNull(),
+  /**
+   * The shop's target market (FIX-7): the country/language every
+   * generation (map modeling, intent expansion, prompts) runs for.
+   * Null until the merchant sets them in Settings — the pipelines then
+   * fall back to US/en and log a warning, never a silent default.
+   */
+  country: text("country"),
+  language: text("language"),
 });
 
 /**
@@ -281,6 +289,14 @@ export const marketingMap = sqliteTable(
      */
     inventoryRunId: text("inventory_run_id"),
     inventoryVersion: integer("inventory_version"),
+    /**
+     * The market this map was modeled for (FIX-7) — the shop's configured
+     * country/language at generation time, stored so every downstream
+     * consumer (library records, exports) reads the map's own market
+     * instead of re-deriving it. Null on maps generated before FIX-7.
+     */
+    country: text("country"),
+    language: text("language"),
     /** Core-schema MarketingGraph JSON — legacy v1/v2 maps are marked at read time. */
     graph: text("graph").notNull(),
     createdAt: text("created_at").notNull(),

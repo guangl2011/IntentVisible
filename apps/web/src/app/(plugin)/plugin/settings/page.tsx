@@ -1,11 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
 
+import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useLocale, useT } from "../../../../lib/plugin/i18n/locale";
 import { LOCALES } from "../../../../lib/plugin/settings";
 import type { Locale } from "../../../../lib/plugin/i18n/dictionary";
+import type { ShopMarketResponse } from "../../../../lib/plugin/types";
 import { BlindSpotFooter } from "../components/red-lines";
+import { usePluginPage } from "../use-plugin-page";
+import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
 import { IconCard, IconKey, IconLanguage, IconLink, IconTrash } from "../components/icons";
 
 /**
@@ -56,6 +61,139 @@ function LanguageSection() {
   );
 }
 
+/** The Settings market read: the shop's configured country/language. */
+function loadMarket(shopId: string): Promise<LoadResult<{ market: ShopMarketResponse }>> {
+  return loadPlugin(async () => {
+    const read = await getPluginClient().shopMarket(shopId);
+    return { market: read.payload };
+  });
+}
+
+/** The Target Market section (FIX-7): country/language inputs persisted to the shop row. */
+function MarketSection() {
+  const t = useT();
+  const loader = useCallback((shopId: string) => loadMarket(shopId), []);
+  const { binding, result, reload } = usePluginPage(loader);
+  const [country, setCountry] = useState("");
+  const [language, setLanguage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (result?.ok === true) {
+      setCountry(result.data.market.country ?? "");
+      setLanguage(result.data.market.language ?? "");
+    }
+  }, [result]);
+
+  const save = useCallback(async () => {
+    if (binding === null || saving) {
+      return;
+    }
+    const trimmedCountry = country.trim().toUpperCase();
+    const trimmedLanguage = language.trim().toLowerCase();
+    if (!/^[A-Z]{2}$/.test(trimmedCountry) || !/^[a-z]{2}$/.test(trimmedLanguage)) {
+      setError(`${t.settings.market.countryLabel} / ${t.settings.market.languageLabel}`);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await getPluginClient().updateShopMarket(binding.shopId, {
+        country: trimmedCountry,
+        language: trimmedLanguage,
+      });
+      setMessage(t.settings.market.saved.replace("{country}", trimmedCountry).replace("{language}", trimmedLanguage));
+      reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  }, [binding, country, language, saving, t, reload]);
+
+  const clear = useCallback(async () => {
+    if (binding === null || saving) {
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      // The PATCH route nulls both halves together — a market is a pair.
+      await getPluginClient().clearShopMarket(binding.shopId);
+      setMessage(t.settings.market.cleared);
+      setCountry("");
+      setLanguage("");
+      reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  }, [binding, saving, t, reload]);
+
+  const market = result?.ok === true ? result.data.market : null;
+
+  return (
+    <div className="card" data-testid="market-section">
+      <div className="intent-head">
+        <h3>
+          <IconLanguage /> {t.settings.market.title}
+        </h3>
+        <span className="muted" data-testid="market-current">
+          {t.settings.market.current(market?.country ?? null, market?.language ?? null)}
+        </span>
+      </div>
+      <div className="language-options">
+        <label className="language-option">
+          <input
+            type="text"
+            value={country}
+            onChange={(event) => setCountry(event.target.value)}
+            placeholder="US"
+            aria-label={t.settings.market.countryLabel}
+            data-testid="market-country"
+          />
+          <span className="muted">{t.settings.market.countryLabel}</span>
+        </label>
+        <label className="language-option">
+          <input
+            type="text"
+            value={language}
+            onChange={(event) => setLanguage(event.target.value)}
+            placeholder="en"
+            aria-label={t.settings.market.languageLabel}
+            data-testid="market-language"
+          />
+          <span className="muted">{t.settings.market.languageLabel}</span>
+        </label>
+      </div>
+      <p className="muted">{t.settings.market.body}</p>
+      <div style={{ display: "flex", gap: "0.5rem" }}>
+        <button type="button" onClick={() => void save()} disabled={saving} data-testid="market-save">
+          {t.settings.market.save}
+        </button>
+        <button type="button" onClick={() => void clear()} disabled={saving} data-testid="market-clear">
+          {t.settings.market.clear}
+        </button>
+      </div>
+      {message !== null && (
+        <p className="muted" data-testid="market-message">
+          {message}
+        </p>
+      )}
+      {error !== null && (
+        <p className="muted" role="alert" data-testid="market-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Settings entries that link into their dedicated pages. */
 export default function SettingsPage() {
   const t = useT();
@@ -71,6 +209,7 @@ export default function SettingsPage() {
       <p className="muted">{t.settings.intro}</p>
 
       <LanguageSection />
+      <MarketSection />
 
       <div className="iv-module-grid">
         {links.map((link) => (

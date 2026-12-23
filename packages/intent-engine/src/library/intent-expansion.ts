@@ -211,9 +211,16 @@ function wordBoundaryRegex(name: string): RegExp {
   return new RegExp(`\\b${escaped.replace(/\s+/g, "\\s+")}\\b`, "i");
 }
 
-/** True when the prompt text names the brand or a product/catalog page title. */
-export function isBrandedPrompt(text: string, brandName: string, productTitles: readonly string[]): boolean {
-  if (wordBoundaryRegex(brandName).test(text)) {
+/** True when the prompt text names the brand (any alias), or a product/catalog page title. */
+export function isBrandedPrompt(
+  text: string,
+  brandName: string,
+  productTitles: readonly string[],
+  brandAliases: readonly string[] = [],
+): boolean {
+  // FIX-7: the full name first, then the alias list — "a SOLIX power
+  // station" is branded even though "Anker SOLIX" never appears.
+  if (wordBoundaryRegex(brandName).test(text) || brandAliases.some((alias) => wordBoundaryRegex(alias).test(text))) {
     return true;
   }
   return productTitles.some((title) => wordBoundaryRegex(title).test(text));
@@ -345,6 +352,8 @@ export interface LibraryRecordBuild {
   generationModel: string;
   generatedAt: string;
   brandName: string;
+  /** FIX-7: brand aliases the branded flag also matches on. */
+  brandAliases: readonly string[];
   productTitles: readonly string[];
   /** Collision guard for minted prompt ids, threaded across the run. */
   usedPromptIds: Set<string>;
@@ -365,7 +374,7 @@ export function buildLibraryRecord(
     prompt_id: freshStableId("prompt", `${intentId} prompt 1`, build.usedPromptIds),
     text: draft.seed_prompt,
     funnel_stage: BUYER_STAGE_V2_TO_FUNNEL_STAGE[draft.buyer_stage],
-    branded: isBrandedPrompt(draft.seed_prompt, build.brandName, build.productTitles),
+    branded: isBrandedPrompt(draft.seed_prompt, build.brandName, build.productTitles, build.brandAliases),
     language: draft.language,
   };
   return IntentLibraryRecordV3Schema.parse({
@@ -463,6 +472,8 @@ export interface LibraryExpansionInput {
   graph: MarketingGraph;
   brandId: string;
   brandName: string;
+  /** FIX-7: brand aliases (e.g. ["Anker SOLIX", "SOLIX", "Anker"]) the branded detector also matches. */
+  brandAliases?: readonly string[];
   country: string;
   language: string;
   /** KB-cited URLs + inventory page URLs — the run's evidence registry. */
@@ -514,6 +525,7 @@ export async function runLibraryExpansion(
     generationModel: "",
     generatedAt: input.generatedAt,
     brandName: input.brandName,
+    brandAliases: input.brandAliases ?? [],
     productTitles: input.productTitles,
     usedPromptIds: new Set<string>(),
   };

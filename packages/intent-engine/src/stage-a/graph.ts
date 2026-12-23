@@ -253,6 +253,8 @@ function assembleGraphCore(parts: GraphCoreParts): {
 export interface KbGraphParts {
   brandId: string;
   brandName: string;
+  /** FIX-7: the resolved brand display name stored on the graph — Stage A produces none. */
+  brandDisplayName?: string;
   graphVersion: number;
   generatedAt: string;
   entityModel: string;
@@ -282,6 +284,10 @@ export function buildKbMarketingGraph(parts: KbGraphParts): {
       graph_id: `graph_${slugify(parts.brandName) || "unnamed"}`,
       graph_version: parts.graphVersion,
       brand_id: parts.brandId,
+      // FIX-7: the resolved display name rides the graph — the map row is
+      // its storage, since Stage A consumes a brandName label and
+      // produces none.
+      ...(parts.brandDisplayName === undefined ? {} : { brand_name: parts.brandDisplayName }),
       business_model: parts.entity.business_model,
       value_proposition: parts.entity.value_proposition,
       moats: parts.entity.moats,

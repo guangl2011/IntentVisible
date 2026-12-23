@@ -39,6 +39,8 @@ const shops = {
       shopDomain: "voltway.example",
       isDemo: true,
       installedAt: "2026-11-29T00:00:00.000Z",
+      country: "US",
+      language: "en",
     };
   },
 } satisfies Pick<PluginReadStore, "getShop">;

@@ -162,6 +162,8 @@ describe("SiteIntentPipeline — library records over map topics", () => {
       kbVersion: 1,
       inventoryRunId: INVENTORY.id,
       inventoryVersion: INVENTORY.version,
+      country: "US",
+      language: "en",
       map: { kind: "core", graph },
       createdAt: FIXED_NOW,
     });
@@ -195,6 +197,8 @@ describe("SiteIntentPipeline — library records over map topics", () => {
       kbVersion: 1,
       inventoryRunId: INVENTORY.id,
       inventoryVersion: INVENTORY.version,
+      country: "US",
+      language: "en",
       map: { kind: "core", graph },
       createdAt: FIXED_NOW,
     });

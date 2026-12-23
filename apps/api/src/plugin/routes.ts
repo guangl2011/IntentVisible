@@ -27,7 +27,7 @@ import {
   buildMatchView,
   buildOverview,
 } from "./compute.js";
-import type { PluginReadStore } from "./store.js";
+import type { PluginReadStore, PluginShopMarketWriter } from "./store.js";
 
 export interface PluginDeps {
   store: PluginReadStore;
@@ -35,6 +35,12 @@ export interface PluginDeps {
   dataMode: RunDataMode;
   /** Fixed as-of date for deterministic windows (the seed's SEED_AS_OF). */
   asOf: string;
+  /**
+   * The Settings market write seam (FIX-7). When composed, GET/PUT
+   * /v1/plugin/shops/:shop_id/market mount; without it the Settings
+   * market field is absent, never a silently unbacked control.
+   */
+  shopMarketWriter?: PluginShopMarketWriter;
   /**
    * Omit the seed-backed GET /v1/plugin/shops/:shop_id/intents pair — the
    * Intent Library surface's live read registers the same URL, and one
@@ -94,6 +100,13 @@ function param(request: FastifyRequest, name: string): string {
   return value;
 }
 
+/** First zod issue as a one-line detail — the plugin routes' convention. */
+function firstZodIssue(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => `${issue.path.join(".") || "(body)"}: ${issue.message}`)
+    .join("; ");
+}
+
 /**
  * Registers the plugin read surface. Every handler runs the same guard:
  * data-mode check → tenant lookup → compute → send with the data_mode
@@ -141,6 +154,76 @@ export function registerPluginRoutes(app: FastifyInstance, deps: PluginDeps): vo
     ]);
     return await reply.send(buildOverview({ shopId, units, sessions, orders, commissions, asOf: deps.asOf }));
   });
+
+  // FIX-7: the Settings market field — the shop's configured
+  // country/language, read back and written through the market writer.
+  // Absent writer → 404, never a silently unbacked control.
+  if (deps.shopMarketWriter !== undefined) {
+    const MarketBodySchema = z.object({
+      country: z.string().regex(/^[A-Z]{2}$/, "country must be an ISO 3166-1 alpha-2 code"),
+      language: z.string().regex(/^[a-z]{2}$/, "language must be an ISO 639-1 code"),
+    });
+    const MarketPatchBodySchema = z.object({
+      country: MarketBodySchema.shape.country.nullable().optional(),
+      language: MarketBodySchema.shape.language.nullable().optional(),
+    });
+
+    app.get("/v1/plugin/shops/:shop_id/market", async (request, reply) => {
+      const g = guard(request, reply);
+      if (!g.ok) {
+        return g.body;
+      }
+      const shopId = param(request, "shop_id");
+      const shop = await deps.store.getShop(shopId);
+      if (!shop) {
+        return pluginFail(reply, 404, "not_found", `unknown shop id ${shopId}`);
+      }
+      return await reply.send({ shop_id: shop.shopId, country: shop.country, language: shop.language });
+    });
+
+    app.put("/v1/plugin/shops/:shop_id/market", async (request, reply) => {
+      const g = guard(request, reply);
+      if (!g.ok) {
+        return g.body;
+      }
+      const shopId = param(request, "shop_id");
+      const body = MarketBodySchema.safeParse(request.body);
+      if (!body.success) {
+        return pluginFail(reply, 400, "invalid_request", firstZodIssue(body.error));
+      }
+      const shop = await deps.shopMarketWriter!.updateShopMarket(shopId, body.data);
+      if (!shop) {
+        return pluginFail(reply, 404, "not_found", `unknown shop id ${shopId}`);
+      }
+      return await reply.send({ shop_id: shop.shopId, country: shop.country, language: shop.language });
+    });
+
+    app.patch("/v1/plugin/shops/:shop_id/market", async (request, reply) => {
+      const g = guard(request, reply);
+      if (!g.ok) {
+        return g.body;
+      }
+      const shopId = param(request, "shop_id");
+      const body = MarketPatchBodySchema.safeParse(request.body);
+      if (!body.success) {
+        return pluginFail(reply, 400, "invalid_request", firstZodIssue(body.error));
+      }
+      const current = await deps.store.getShop(shopId);
+      if (!current) {
+        return pluginFail(reply, 404, "not_found", `unknown shop id ${shopId}`);
+      }
+      // A market is a pair: a patch that nulls either half clears both —
+      // never a half-configured row.
+      const nextCountry = body.data.country === undefined ? current.country : body.data.country;
+      const nextLanguage = body.data.language === undefined ? current.language : body.data.language;
+      const market = nextCountry !== null && nextLanguage !== null ? { country: nextCountry, language: nextLanguage } : null;
+      const shop = await deps.shopMarketWriter!.updateShopMarket(shopId, market);
+      if (!shop) {
+        return pluginFail(reply, 404, "not_found", `unknown shop id ${shopId}`);
+      }
+      return await reply.send({ shop_id: shop.shopId, country: shop.country, language: shop.language });
+    });
+  }
 
   // The seed-backed intents pair — omitted when the app composes the
   // Intent Library surface, whose live read registers the same URL.

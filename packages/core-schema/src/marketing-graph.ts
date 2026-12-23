@@ -114,6 +114,12 @@ export const MarketingGraphSchema = z
     /** Bumped when a cycle (or a Gate 1 edit) regenerates the graph. */
     graph_version: z.number().int().min(1),
     brand_id: BrandIdSchema,
+    /**
+     * The brand's real display name, resolved at map build time (FIX-7):
+     * Stage A consumes a brandName label and produces none, so the graph
+     * row is the storage. Optional — legacy graphs predate it.
+     */
+    brand_name: z.string().min(1).max(200).optional(),
     business_model: z.enum(BUSINESS_MODELS),
     value_proposition: TraitSchema,
     /** Ingredient/technical moats (Stage A.1). */

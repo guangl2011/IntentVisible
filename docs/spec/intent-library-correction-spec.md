@@ -225,6 +225,30 @@ Amends §4 T5's acceptance paragraph:
   library-projection acceptance test uses it and stays as the regression
   guard over the projected set.
 
+### 2026-12-23 — FIX-7: real brand name, aliases, and the shop-configured market
+
+Amends §4 T2 (map generation inputs) and the T5 branded-detection rule:
+
+- **Brand name resolution.** `readKbBrandName` reads the full first line under
+  the `# Brand Profile` heading **specifically** (never any H1), trimmed at the
+  first ` — ` / ` - ` / `.` separator and never cut to one word; the final
+  fallback is the site host. The resolved name is stored as `brand_name` on the
+  core-schema `MarketingGraph` (optional — legacy graphs read back without it)
+  and on the map row, and T5's "head-to-head names the brand" rule plus gotcha
+  #1 branded detection accept a brand **alias list** (every token sequence of
+  the full name, longest first — e.g. `["Anker SOLIX", "Anker", "SOLIX"]`), so
+  a prompt naming only "SOLIX" counts as branded.
+- **Shop-configured market.** Country/language are read from the plugin shops
+  table (Settings field, `PUT/PATCH /v1/plugin/shops/:shop_id/market`), stored
+  on the map entry, and copied onto every library record. The KB is
+  market-free by the build owner's locked decision. An unconfigured shop falls
+  back to US/en with a **logged** warning — the fallback is never silent, and
+  a half-configured row (one half set, one null) resolves to the fallback as a
+  pair. The KB's `site_research` market hint is not consulted.
+- **Settings surface.** The plugin Settings page gains a Target Market section
+  (country/language inputs, client-validated ISO 3166-1 alpha-2 / ISO 639-1,
+  save and clear) rendered from the shop row in both locales.
+
 ### 2026-12-23 — FIX-4: visibility runs write back into the library; deterministic re-score
 
 Amends §4 T4 and the library API surface in §4 T3 (new endpoint — see "Spec

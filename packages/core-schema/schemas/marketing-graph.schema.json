@@ -35,6 +35,12 @@
     "brand_id": {
       "$ref": "#/$defs/BrandId"
     },
+    "brand_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "The brand's real display name, resolved at map build time (FIX-7): Stage A consumes a brandName label and produces none, so the graph row is the storage. Optional — legacy graphs predate it."
+    },
     "business_model": {
       "$ref": "#/$defs/BusinessModel"
     },
