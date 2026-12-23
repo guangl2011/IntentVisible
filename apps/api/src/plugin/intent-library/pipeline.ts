@@ -62,11 +62,19 @@ import {
   fingerprintPhrasesOfGraph,
   resolveVoidRate,
   selectIntentDemand,
-  spotCheckVoidRateOfGraph,
 } from "./demand-enrichment.js";
 import type { IntentLibraryStore } from "./store.js";
 import type { EnrichedKeyword } from "../keyword-enrichment/types.js";
 import type { SiteIntentMatchRun } from "../site-intent/types.js";
+import type {
+  VisibilityPromptSet,
+  VisibilityRun,
+} from "../site-visibility/types.js";
+import {
+  groupRunSamplesByIntent,
+  visibilityMeasurementOfIntent,
+} from "./visibility-void.js";
+import { opportunityVoidPct } from "../site-visibility/scoring.js";
 
 /**
  * The enrichment call the T4 step makes, behind a seam so tests replay a
@@ -264,6 +272,128 @@ export class IntentLibraryPipeline {
       written += 1;
     }
     return written;
+  }
+
+  /**
+   * FIX-4 — the visibility write-back (correction spec §2 diagram: the
+   * library's visibility_pct comes from the site-visibility run). Pure
+   * code, no LLM: each current, non-retired record the run measured (its
+   * prompts bound the run's samples to the intent) gets the measured
+   * visibility_pct with measurement_status "measured" and the run's
+   * provenance, and its priority recomputed from the stored demand + fit
+   * + the run's void rate. A record the run did not measure keeps its
+   * previous visibility untouched — never reset to 0. Unchanged records
+   * write nothing. Returns the number of versions written.
+   */
+  async applyVisibilityRun(shopId: string, run: VisibilityRun, promptSet: VisibilityPromptSet): Promise<number> {
+    const groups = groupRunSamplesByIntent(run, promptSet);
+    const brand = promptSet.prompts[0]?.brand ?? "";
+    const records = await this.store.currentRecords(shopId);
+    let written = 0;
+    for (const record of records) {
+      // Retired records are frozen history — no measurement write revives
+      // them (FIX-2).
+      if (record.review_status === "retired") {
+        continue;
+      }
+      const group = groups.get(record.intent_id);
+      if (group === undefined) {
+        continue;
+      }
+      const measurement = visibilityMeasurementOfIntent(run, group, brand);
+      // The run measured nothing for this intent (all its attempts were
+      // no_data) — the record keeps its previous visibility state.
+      if (measurement === null) {
+        continue;
+      }
+      // A measured 0% void is a real measurement and feeds the tier as-is.
+      const voidRatePct = opportunityVoidPct(group.samples, group.competitors);
+      const priority = buildPriority({
+        demandMeasured: record.demand.status === "measured",
+        fitScore: record.priority.fit_score,
+        voidRatePct,
+        monthlySearchVolume: record.demand.monthly_search_volume,
+      });
+      // Unchanged blocks write nothing — replaying the same run is not a
+      // new version.
+      if (
+        record.measurement_status === "measured" &&
+        record.visibility_pct === measurement.visibility_pct &&
+        record.measurement_source === measurement.measurement_source &&
+        JSON.stringify(record.measurement_provenance ?? null) ===
+          JSON.stringify(measurement.measurement_provenance) &&
+        JSON.stringify(record.priority) === JSON.stringify(priority)
+      ) {
+        continue;
+      }
+      // The v3 contract is the write gate — a shape violation is a loud
+      // error, never a stored bad row.
+      const validated = IntentLibraryRecordV3Schema.parse({
+        ...record,
+        intent_version: record.intent_version + 1,
+        measurement_status: "measured",
+        measurement_source: measurement.measurement_source,
+        measurement_provenance: measurement.measurement_provenance,
+        visibility_pct: measurement.visibility_pct,
+        priority,
+      });
+      await this.store.saveVersion(shopId, validated, {
+        fromVersion: record.intent_version,
+        changeSource: "visibility_run",
+        patch: JSON.stringify({ visibility_run_id: run.id, visibility_run_version: run.version }),
+        createdAt: this.clock.isoNow(),
+      });
+      written += 1;
+    }
+    return written;
+  }
+
+  /**
+   * FIX-4 — re-derive every record's priority from what is already stored
+   * (demand, fit, the latest visibility run's void rates). No LLM, no
+   * treg call: the derivation is deterministic code over measured inputs,
+   * so the merchant can refresh S/A/B tiers after a visibility run
+   * without paying for a regeneration. Unchanged records write nothing.
+   * Returns the versions written and how many records ended scored.
+   */
+  async rescore(shopId: string): Promise<{ written: number; scored: number }> {
+    const records = await this.store.currentRecords(shopId);
+    const visibilityVoids = await this.readVisibilityIntentVoid(shopId);
+    let written = 0;
+    let scored = 0;
+    for (const record of records) {
+      // Retired records are frozen history — a re-score never touches them.
+      if (record.review_status === "retired") {
+        continue;
+      }
+      const priority = buildPriority({
+        demandMeasured: record.demand.status === "measured",
+        fitScore: record.priority.fit_score,
+        // FIX-4: no spot-check rung — a missing visibility measurement is
+        // gap_not_measured, never a default void rate.
+        voidRatePct: resolveVoidRate(visibilityVoids.get(record.intent_id)),
+        monthlySearchVolume: record.demand.monthly_search_volume,
+      });
+      if (priority.tier !== null) scored += 1;
+      if (JSON.stringify(record.priority) === JSON.stringify(priority)) {
+        continue;
+      }
+      // The v3 contract is the write gate — a shape violation is a loud
+      // error, never a stored bad row.
+      const validated = IntentLibraryRecordV3Schema.parse({
+        ...record,
+        intent_version: record.intent_version + 1,
+        priority,
+      });
+      await this.store.saveVersion(shopId, validated, {
+        fromVersion: record.intent_version,
+        changeSource: "rescore",
+        patch: "{}",
+        createdAt: this.clock.isoNow(),
+      });
+      written += 1;
+    }
+    return { written, scored };
   }
 
   /**
@@ -555,9 +685,11 @@ export class IntentLibraryPipeline {
    * intent's demand keywords plus the personas' fingerprint phrases, then
    * the measured results written back per record with the run id/version,
    * and the tier derived by derivePriorityTier over the resolved void
-   * rate. A typed treg failure leaves every record `not_requested` and the
-   * job completes with a `warning` step — the typed reason is kept in the
-   * step detail, never swallowed and never a chain failure.
+   * rate — FIX-4: the visibility rung only (the spot-check rung is
+   * removed; the KB-modeled graphs never carried a probe). A typed treg
+   * failure leaves every record `not_requested` and the job completes
+   * with a `warning` step — the typed reason is kept in the step detail,
+   * never swallowed and never a chain failure.
    */
   private async runDemandEnrichmentStep(
     job: IntentLibraryJobRecord,
@@ -591,7 +723,6 @@ export class IntentLibraryPipeline {
 
     const byKeyword = new Map(run.keywords.map((keyword) => [keyword.keyword, keyword]));
     const visibilityVoids = await this.readVisibilityIntentVoid(shopId);
-    const spotCheckVoid = spotCheckVoidRateOfGraph(graph);
     let measured = 0;
     let noData = 0;
     let scored = 0;
@@ -611,7 +742,7 @@ export class IntentLibraryPipeline {
         id: run.runId,
         version: run.runVersion,
       });
-      const voidRatePct = resolveVoidRate(visibilityVoids.get(record.intent_id), spotCheckVoid);
+      const voidRatePct = resolveVoidRate(visibilityVoids.get(record.intent_id));
       const priority = buildPriority({
         demandMeasured: measurement.status === "measured",
         fitScore: record.priority.fit_score,

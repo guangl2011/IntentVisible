@@ -45,6 +45,9 @@ export default function BuyerIntentsPage() {
   const [job, setJob] = useState<IntentLibraryJobPayload | null>(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [rescoring, setRescoring] = useState(false);
+  const [rescored, setRescored] = useState<string | null>(null);
+  const [rescoreError, setRescoreError] = useState<string | null>(null);
 
   // The generation job: poll while active, and when it completes reload
   // the library so the fresh records replace the empty state.
@@ -156,6 +159,30 @@ export default function BuyerIntentsPage() {
     }
   }, [binding, starting, t]);
 
+  // FIX-4: the deterministic re-score — stored demand/fit/visibility in,
+  // derived tiers out; no LLM and no treg call, so it is instant and free.
+  const rescore = useCallback(async () => {
+    if (binding === null || rescoring) {
+      return;
+    }
+    setRescoring(true);
+    setRescored(null);
+    setRescoreError(null);
+    try {
+      const read = await getPluginClient().rescoreIntentLibrary(binding.shopId);
+      setRescored(t.libraryReport.rescored(read.payload.versions_written));
+      reload();
+    } catch (error) {
+      setRescoreError(
+        error instanceof Error && error.message.length > 0
+          ? t.libraryReport.rescoreError(error.message)
+          : t.libraryReport.rescoreError(t.common.errorTitle),
+      );
+    } finally {
+      setRescoring(false);
+    }
+  }, [binding, rescoring, reload, t]);
+
   const emptyLibrary = result?.ok && result.data.payload.count === 0;
 
   return (
@@ -187,6 +214,22 @@ export default function BuyerIntentsPage() {
               {jobActive ? t.libraryReport.regenerating : t.libraryReport.regenerate}
             </button>
             {jobActive ? <p className="muted" data-testid="library-regenerate-progress">{t.libraryReport.empty.generating}</p> : null}
+            {/* FIX-4: the deterministic re-score — refreshes the S/A/B tiers
+                from stored demand/fit/visibility without a regeneration. */}
+            <button
+              type="button"
+              data-testid="recalculate-priority"
+              disabled={rescoring}
+              onClick={() => void rescore()}
+            >
+              {rescoring ? t.libraryReport.rescoring : t.libraryReport.rescore}
+            </button>
+            {rescored !== null ? (
+              <p className="muted" data-testid="recalculated-priority">{rescored}</p>
+            ) : null}
+            {rescoreError !== null ? (
+              <p className="error-text" data-testid="recalculate-priority-error">{rescoreError}</p>
+            ) : null}
             {/* A failed regeneration is never silent and never dressed up
                 as a success: the failed step and its typed reason stay on
                 screen while the (stale) library remains visible below. */}

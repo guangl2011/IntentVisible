@@ -173,6 +173,14 @@ export interface VisibilityRunPipelineDeps {
   queue: AnalyzeQueue;
   clock: Clock;
   log?: (event: string) => void;
+  /**
+   * FIX-4: the Intent Library write-back seam — the same afterRun pattern
+   * the site-intent pipeline uses. Runs after the run reaches "complete";
+   * the production wiring hands in IntentLibraryPipeline.applyVisibilityRun
+   * so the library's visibility_pct and tiers update without a
+   * regeneration. Unwired (standalone fixtures/tests) the run simply ends.
+   */
+  afterRun?: (run: VisibilityRun) => Promise<void>;
 }
 
 /** fl_RYLeL8Lm monitoring setup: same prompt ≥ 2 runs per engine (drift denoise). */
@@ -191,6 +199,7 @@ export class VisibilityRunPipeline {
   private readonly queue: AnalyzeQueue;
   private readonly clock: Clock;
   private readonly log: (event: string) => void;
+  private readonly afterRun: ((run: VisibilityRun) => Promise<void>) | undefined;
 
   constructor(deps: VisibilityRunPipelineDeps) {
     this.promptSetStore = deps.promptSetStore;
@@ -199,6 +208,7 @@ export class VisibilityRunPipeline {
     this.queue = deps.queue;
     this.clock = deps.clock;
     this.log = deps.log ?? ((_event: string) => {});
+    this.afterRun = deps.afterRun;
   }
 
   /**
@@ -315,6 +325,11 @@ export class VisibilityRunPipeline {
     this.log(
       `visibility run ${run.id} complete: ${attempts.filter((a) => a.status === "measured").length} measured / ${attempts.filter((a) => a.status === "no_data").length} no_data attempts`,
     );
+    // FIX-4: the completed run flows into the library here — the same
+    // seam-and-error behavior the site-intent afterRun has.
+    if (this.afterRun !== undefined) {
+      await this.afterRun(run);
+    }
   }
 
   /** One engine call → one attempt record. No failure escapes as an exception. */

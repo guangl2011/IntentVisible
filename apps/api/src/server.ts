@@ -12,7 +12,7 @@
 import { openSync, closeSync } from "node:fs";
 
 import { FetchChatAdapter, resolveProviderConfig } from "@intentvisible/intent-engine";
-import { TregDataForSeoClient } from "@intentvisible/plugin-logic";
+import { TregAiSearchClient, TregDataForSeoClient } from "@intentvisible/plugin-logic";
 import { LocalFileSnapshotStore, SystemClock, UrlExtractor } from "@intentvisible/url-extractor";
 import {
   migratePluginDb,
@@ -46,6 +46,7 @@ import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store
 import { createEnrichmentRun } from "./plugin/keyword-enrichment/service.js";
 import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
+import { libraryPromptReader } from "./plugin/intent-library/prompt-source.js";
 import { latestIntentVoidRates } from "./plugin/intent-library/visibility-void.js";
 import { SiteIntentPipeline } from "./plugin/site-intent/pipeline.js";
 import { DrizzleSiteIntentStore } from "./plugin/site-intent/store.js";
@@ -53,6 +54,10 @@ import {
   DrizzleVisibilityPromptSetStore,
   DrizzleVisibilityRunStore,
 } from "./plugin/site-visibility/store.js";
+import {
+  VisibilityPromptsPipeline,
+  VisibilityRunPipeline,
+} from "./plugin/site-visibility/pipeline.js";
 
 async function main(): Promise<void> {
   const model = process.env.LLM_MODEL;
@@ -135,7 +140,7 @@ async function livePluginDepsFromEnv(
   llmAdapter: FetchChatAdapter,
   snapshotRoot: string,
 ): Promise<
-  Pick<ApiDeps, "brandKnowledge" | "marketingMap" | "productInventory" | "intentLibrary" | "siteIntent"> | null
+  Pick<ApiDeps, "brandKnowledge" | "marketingMap" | "productInventory" | "intentLibrary" | "siteIntent" | "siteVisibility"> | null
 > {
   const dbPath = process.env.PLUGIN_DATABASE_PATH;
   if (dbPath === undefined) {
@@ -257,6 +262,43 @@ async function livePluginDepsFromEnv(
     log: (...parts) => console.log(...parts),
   });
 
+  // FIX-4: the site-visibility surface mounts with the pay-per-call treg
+  // token (like keyword enrichment — the monitoring runner never mounts
+  // without one). A completed run writes the measured visibility straight
+  // back into the library records through the afterRun seam.
+  const visibilityPromptSetStore = new DrizzleVisibilityPromptSetStore(pluginDb);
+  const visibilityRunStore = new DrizzleVisibilityRunStore(pluginDb);
+  const siteVisibility =
+    process.env.TREG_TOKEN === undefined
+      ? undefined
+      : {
+          shops: new DrizzlePluginReadStore(pluginDb),
+          promptsPipeline: new VisibilityPromptsPipeline({
+            promptSetStore: visibilityPromptSetStore,
+            // T5: prompts are read from the shop's Intent Library —
+            // approved intents only, or all with the flagged fallback.
+            readLibraryPrompts: libraryPromptReader(intentLibraryStore),
+            readMarketingMap: (shopId) => mapStore.current(shopId),
+            clock,
+          }),
+          runPipeline: new VisibilityRunPipeline({
+            promptSetStore: visibilityPromptSetStore,
+            runStore: visibilityRunStore,
+            treg: new TregAiSearchClient(process.env.TREG_TOKEN),
+            queue,
+            clock,
+            log: (event) => console.log(event),
+            afterRun: async (run) => {
+              const promptSet = await visibilityPromptSetStore.get(run.promptSetId);
+              if (promptSet !== null) {
+                await intentLibraryPipeline.applyVisibilityRun(run.shopId, run, promptSet);
+              }
+            },
+          }),
+          promptSetStore: visibilityPromptSetStore,
+          runStore: visibilityRunStore,
+        };
+
   return {
     brandKnowledge: { shops, pipeline: brandKnowledgePipeline },
     marketingMap: { shops, pipeline: marketingMapPipeline },
@@ -284,6 +326,7 @@ async function livePluginDepsFromEnv(
       pipeline: siteIntentRef.current,
       dataMode: "provider_measured",
     },
+    siteVisibility,
   };
 }
 

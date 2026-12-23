@@ -31,7 +31,11 @@ export type IntentLibraryChangeSource =
   | "regeneration_retired"
   | "demand_enrichment"
   | "prompt_generation"
-  | "site_intent_match";
+  | "site_intent_match"
+  /** FIX-4: a completed site-visibility run's measurement write-back. */
+  | "visibility_run"
+  /** FIX-4: the deterministic priority re-derivation (/rescore). */
+  | "rescore";
 
 export interface IntentLibraryAuditEntry {
   shopId: string;

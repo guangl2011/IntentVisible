@@ -17,7 +17,6 @@ import type {
   DemandBlock,
   DemandTier,
   IntentLibraryRecordV3,
-  MarketingGraph,
   PriorityBlock,
   PriorityTier,
 } from "@intentvisible/core-schema";
@@ -38,32 +37,24 @@ export const GAP_NOT_MEASURED = "gap_not_measured";
 /** Defensive: T3 always estimates fit — a record without one is unscored. */
 export const FIT_NOT_ESTIMATED = "fit_not_estimated";
 
-/**
- * The void-rate fallback ladder (spec §4 T4): the latest site-visibility
- * run's per-intent opportunity void when that intent was measured there,
- * otherwise the Stage A spot-check void rate when that probe ran, otherwise
- * null — unscored `gap_not_measured`. A measured 0% void is a real
- * measurement and wins; no default is ever substituted.
+/*
+ * FIX-4: the Stage A spot-check rung is gone. The KB-modeled graphs the
+ * map pipeline produces (correction spec §4 T2) have no intent_topics and
+ * no pooled probe, so the old `spotCheckVoidRateOfGraph` rung was dead
+ * code on the only path that exists. resolveVoidRate now goes straight
+ * from the visibility run's per-intent void to "gap_not_measured" — no
+ * default is ever substituted for a missing measurement.
  */
-export function resolveVoidRate(
-  visibilityVoid: number | undefined,
-  spotCheckVoid: number | null,
-): number | null {
-  if (visibilityVoid !== undefined) return visibilityVoid;
-  return spotCheckVoid;
-}
 
 /**
- * The brand-level Stage A spot-check void rate a graph carries, or null
- * when that probe never ran. Stage A stamps every intent topic's gap with
- * the same pooled probe value (stage-a/graph.ts), so any topic carries it;
- * the KB-modeled graphs (correction spec T2) have no topics and no probe —
- * the honest answer there is null.
+ * The void-rate resolution (spec §4 T4, FIX-4): the latest site-visibility
+ * run's per-intent opportunity void when that intent was measured there;
+ * any other case — no run, an unresolvable pinned prompt set, an intent
+ * the run never measured — is null and the record scores unscored
+ * `gap_not_measured`. A measured 0% void is a real measurement and wins.
  */
-export function spotCheckVoidRateOfGraph(
-  graph: Pick<MarketingGraph, "intent_topics">,
-): number | null {
-  return graph.intent_topics[0]?.gap.void_rate_pct ?? null;
+export function resolveVoidRate(visibilityVoid: number | undefined): number | null {
+  return visibilityVoid ?? null;
 }
 
 /** volume_tier from the measured volume — a threshold lookup, not scoring. */

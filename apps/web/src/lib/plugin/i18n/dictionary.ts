@@ -949,6 +949,10 @@ const en = {
     merchantEdited: "edited",
     regenerate: "Regenerate library",
     regenerating: "Regenerating…",
+    rescore: "Recalculate priority",
+    rescoring: "Recalculating…",
+    rescored: (written: number) => `Priority recalculated — ${written} record(s) updated`,
+    rescoreError: (detail: string) => `Recalculate failed: ${detail}`,
     failedStep: (step: string, reason: string) => `Generation failed at ${step} (${reason}).`,
     empty: {
       title: "No intent library yet.",
@@ -2059,6 +2063,10 @@ export const zh: Dictionary = {
     merchantEdited: "已编辑",
     regenerate: "重新生成意图库",
     regenerating: "重新生成中…",
+    rescore: "重新计算优先级",
+    rescoring: "重新计算中…",
+    rescored: (written: number) => `优先级已重新计算——更新 ${written} 条记录`,
+    rescoreError: (detail: string) => `重新计算失败：${detail}`,
     failedStep: (step: string, reason: string) => `生成在 ${step} 阶段失败（${reason}）。`,
     empty: {
       title: "还没有意图库。",

@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { IntentLibraryRecordV3, MarketingGraph } from "@intentvisible/core-schema";
+import type { IntentLibraryRecordV3 } from "@intentvisible/core-schema";
 import {
   VOID_OPPORTUNITY_THRESHOLD_PCT,
 } from "@intentvisible/metrics";
@@ -42,7 +42,6 @@ import {
   GAP_NOT_MEASURED,
   resolveVoidRate,
   selectIntentDemand,
-  spotCheckVoidRateOfGraph,
   VOLUME_NOT_MEASURED,
   VOLUME_TIER_THRESHOLDS,
   volumeTierFromVolume,
@@ -112,28 +111,13 @@ describe("volumeTierFromVolume — the ONE threshold constant", () => {
   });
 });
 
-describe("resolveVoidRate — the measured-or-absent ladder", () => {
-  it("prefers the visibility run's per-intent measurement, including a measured 0", () => {
-    expect(resolveVoidRate(30, 12)).toBe(30);
-    expect(resolveVoidRate(0, 12)).toBe(0);
-    expect(resolveVoidRate(0, null)).toBe(0);
+describe("resolveVoidRate — the measured-or-absent void (FIX-4: visibility rung only)", () => {
+  it("returns the visibility run's per-intent measurement, including a measured 0", () => {
+    expect(resolveVoidRate(30)).toBe(30);
+    expect(resolveVoidRate(0)).toBe(0);
   });
-  it("falls back to the Stage A spot-check, then stays absent", () => {
-    expect(resolveVoidRate(undefined, 12)).toBe(12);
-    expect(resolveVoidRate(undefined, null)).toBeNull();
-  });
-});
-
-describe("spotCheckVoidRateOfGraph — the pooled Stage A probe", () => {
-  it("reads the spot-check void from any intent topic", () => {
-    const graph = {
-      intent_topics: [{ gap: { void_rate_pct: 18 } }],
-    } as unknown as Pick<MarketingGraph, "intent_topics">;
-    expect(spotCheckVoidRateOfGraph(graph)).toBe(18);
-  });
-  it("is null when the probe never ran (KB-modeled graphs have no topics)", () => {
-    const graph = { intent_topics: [] } as unknown as Pick<MarketingGraph, "intent_topics">;
-    expect(spotCheckVoidRateOfGraph(graph)).toBeNull();
+  it("stays absent when no visibility run measured the intent — never a default", () => {
+    expect(resolveVoidRate(undefined)).toBeNull();
   });
 });
 
