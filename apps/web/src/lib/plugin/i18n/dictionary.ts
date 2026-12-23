@@ -949,6 +949,7 @@ const en = {
     merchantEdited: "edited",
     regenerate: "Regenerate library",
     regenerating: "Regenerating…",
+    failedStep: (step: string, reason: string) => `Generation failed at ${step} (${reason}).`,
     empty: {
       title: "No intent library yet.",
       body: "Generate your intent library from your Brand Knowledge base and product inventory: personas, scenarios, buyer-voice prompts, and measured demand — every record carries its evidence.",
@@ -2058,6 +2059,7 @@ export const zh: Dictionary = {
     merchantEdited: "已编辑",
     regenerate: "重新生成意图库",
     regenerating: "重新生成中…",
+    failedStep: (step: string, reason: string) => `生成在 ${step} 阶段失败（${reason}）。`,
     empty: {
       title: "还没有意图库。",
       body: "从你的品牌知识库和产品清单生成意图库：人群、场景、买家原声 prompts 和实测搜索需求——每条记录都携带证据。",

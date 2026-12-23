@@ -214,6 +214,7 @@ describe("Buyer Intents — persona × stage grouping and prompt provenance", ()
         { step: "generate_records", status: "planned" as const },
       ],
       records_written: 7,
+      warnings: [],
       error: null,
       created_at: "2026-11-22T00:00:00Z",
       updated_at: "2026-11-22T00:01:00Z",
