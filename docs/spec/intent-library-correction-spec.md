@@ -207,6 +207,43 @@ Implement §3. No other package changes. **Acceptance:** schema + JSON Schema + 
 
 ## 7. Spec amendments
 
+### 2026-12-23 — FIX-4: visibility runs write back into the library; deterministic re-score
+
+Amends §4 T4 and the library API surface in §4 T3 (new endpoint — see "Spec
+amendments" note in the PR body):
+
+- **Write-back.** `IntentLibraryPipeline.applyVisibilityRun(shopId, run, promptSet)`
+  is called from the site-visibility runner's completion (the same `afterRun`
+  seam pattern the site-intent match uses) in `server.ts` and
+  `dev-live-server.ts`. For each current, non-retired record the run measured
+  (its prompts bind the run's samples to the intent — the same grouping
+  `visibility-void.ts` already used for the T4 void ladder), it writes
+  `visibility_pct` (Brand Visibility %, fl_RYLeL8Lm, over the intent's own
+  samples), `measurement_status: "measured"`, `measurement_source` (the engines
+  that produced the answers) and a `MeasurementProvenance` (source: run id,
+  model_id: engines, date_range: run window), and recomputes the priority via
+  `derivePriorityTier` over stored demand + fit + the run's void rate. Records
+  the run did not measure keep their previous visibility — never reset to 0.
+  Unchanged records write nothing; the audit `change_source` is
+  `visibility_run`.
+- **Grouping bug fixed.** The pre-FIX-4 `latestIntentVoidRates` grouping built
+  each intent's sample group with a `map.get(...) ?? {...}` default and never
+  stored it back — the map stayed empty and every intent read "gap not
+  measured". The shared `groupRunSamplesByIntent` fixes the get-or-create.
+- **Re-score.** `POST /v1/plugin/intent-library/rescore {shop_id}` →
+  `{ shop_id, versions_written, scored }`: re-derives every record's priority
+  from stored demand/fit/visibility — deterministic code, no LLM and no treg
+  call. The Buyer Intent Report exposes it as "Recalculate priority".
+- **Spot-check rung removed.** The KB-modeled graphs (§4 T2) have no intent
+  topics and no Stage A spot-check probe, so `spotCheckVoidRateOfGraph` was
+  dead code; `resolveVoidRate` now goes from the visibility run's per-intent
+  void straight to `gap_not_measured`. No default void rate is ever
+  substituted.
+- **Prompt-set traceability.** The projected prompt set's version IS the
+  library version it read (existing behavior, now load-bearing): a run pins
+  the set by id + version, so a written `visibility_pct` is traceable to the
+  prompts that measured it.
+
 ### 2026-12-23 — FIX-3: T5 respects approval, fails per intent, runs after landing URLs exist
 
 Amends §4 T5 and the generate-route chain order in §4 T3:
