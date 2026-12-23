@@ -41,7 +41,7 @@ import {
 } from "@intentvisible/intent-engine";
 import type { Clock } from "@intentvisible/url-extractor";
 
-import { readKbBrandName } from "../marketing-map/generate.js";
+import { brandAliases, readKbBrandName } from "../marketing-map/generate.js";
 import type {
   BrandKnowledgeReader,
   MarketingMapPipeline,
@@ -574,7 +574,14 @@ export class IntentLibraryPipeline {
 
     const existingRecords = await this.store.currentRecords(shopId);
     const siteRoot = /^https?:\/\//.test(kb.source) ? kb.source : `https://${kb.source}`;
-    const brandName = readKbBrandName(kb.markdown, siteRoot);
+    // FIX-7: the map's stored brand_name is the resolved display name —
+    // the KB reader is only the fallback for maps that predate it.
+    const brandName =
+      map.map.brand_name !== undefined ? map.map.brand_name : readKbBrandName(kb.markdown, siteRoot);
+    // FIX-7: the market rides the generate outcome — the shop's
+    // configured country/language at generation time, copied onto
+    // library records.
+    const market = map.market;
     const evidenceUrls = [
       ...kbEvidenceRegistry({ kbMarkdown: kb.markdown, brandName, inventoryPages }),
     ];
@@ -583,8 +590,9 @@ export class IntentLibraryPipeline {
         graph: map.map,
         brandId: map.map.personas[0]?.brand_id ?? map.map.scenarios[0]?.brand_id ?? "",
         brandName,
-        country: "US",
-        language: "en",
+        brandAliases: brandAliases(brandName),
+        country: market.country,
+        language: market.language,
         evidenceUrls,
         // Untitled pages contribute evidence by URL, never a title the
         // product-title naming rule could trip over.
@@ -624,7 +632,14 @@ export class IntentLibraryPipeline {
     await this.jobs.save(job);
 
     // --- T5: buyer-voice prompt generation into the library records ---
-    const promptGen = await this.runPromptGenerationStep(job, shopId, map.map, inventoryPages, brandName);
+    const promptGen = await this.runPromptGenerationStep(
+      job,
+      shopId,
+      map.map,
+      inventoryPages,
+      brandName,
+      brandAliases(brandName),
+    );
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
 
@@ -803,6 +818,7 @@ export class IntentLibraryPipeline {
     graph: MarketingGraph,
     inventoryPages: { url: string; title: string | null }[],
     brandName: string,
+    brandAliasesList: readonly string[],
   ): Promise<{ ok: boolean; warnings: IntentLibraryJobWarning[] }> {
     const step = job.steps.find((entry) => entry.step === "prompt_generation");
     const records = (await this.store.currentRecords(shopId)).filter(
@@ -818,6 +834,7 @@ export class IntentLibraryPipeline {
         records,
         graph,
         brandName,
+        brandAliases: brandAliasesList,
         titlesByUrl,
         generatedAt: this.clock.isoNow(),
         regenerate: job.regenerate_prompts,

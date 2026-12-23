@@ -99,6 +99,43 @@ export interface PluginReadStore {
   listAffiliateVisits(shopId: string): Promise<AffiliateVisitRow[]>;
 }
 
+/**
+ * The Settings market write seam (FIX-7): persists the shop's configured
+ * country/language. Null clears the configuration — the pipelines then
+ * fall back to US/en with a logged warning.
+ */
+export interface PluginShopMarketWriter {
+  updateShopMarket(
+    shopId: string,
+    market: { country: string; language: string } | null,
+  ): Promise<PluginShopRow | null>;
+}
+
+/** Drizzle realization over the plugin-schema SQLite tables. */
+export class DrizzlePluginShopMarketWriter implements PluginShopMarketWriter {
+  constructor(private readonly db: PluginDb) {}
+
+  async updateShopMarket(
+    shopId: string,
+    market: { country: string; language: string } | null,
+  ): Promise<PluginShopRow | null> {
+    const values =
+      market === null ? { country: null, language: null } : { country: market.country, language: market.language };
+    const [row] = await this.db.update(shops).set(values).where(eq(shops.id, shopId)).returning();
+    if (!row) {
+      return null;
+    }
+    return {
+      shopId: row.id,
+      shopDomain: row.shopDomain,
+      isDemo: row.isDemo,
+      installedAt: row.installedAt,
+      country: row.country,
+      language: row.language,
+    };
+  }
+}
+
 /** Drizzle realization over the plugin-schema SQLite tables. */
 export class DrizzlePluginReadStore implements PluginReadStore {
   constructor(private readonly db: PluginDb) {}

@@ -116,6 +116,8 @@ async function makeHarness(
     readBrandKnowledge?: BrandKnowledgeReader;
     /** Overrides the LLM adapter — for scripted step-level failures. */
     adapter?: LlmAdapter;
+    /** FIX-7: overrides the shop market reader on the map pipeline. */
+    readShopMarket?: MarketingMapPipelineDeps["readShopMarket"];
     /** Scripted T4 enrichment call — defaults to a typed treg failure so
      * T3-focused tests keep their generated records untouched. */
     runDemandEnrichment?: IntentLibraryPipelineDeps["runDemandEnrichment"];
@@ -135,6 +137,7 @@ async function makeHarness(
       readProductInventory: async () => INVENTORY,
       adapter,
       clock: fixedClock,
+      ...(overrides?.readShopMarket !== undefined ? { readShopMarket: overrides.readShopMarket } : {}),
     } satisfies MarketingMapPipelineDeps);
   const pipeline = new IntentLibraryPipeline({
     mapPipeline,
@@ -190,7 +193,7 @@ function makeApp(harness: TestHarness): FastifyInstance {
     shops: {
       getShop: async (shopId: string) =>
         shopId === SHOP
-          ? { shopId, shopDomain: "lib-test.myshopify.com", isDemo: false, installedAt: FIXED_NOW }
+          ? { shopId, shopDomain: "lib-test.myshopify.com", isDemo: false, installedAt: FIXED_NOW, country: "US", language: "en" }
           : null,
     },
     pipeline: harness.pipeline,
@@ -1989,3 +1992,57 @@ describe("FIX-5 — the recorded Solix run's same-stage pairwise similarity stay
   });
 });
 
+describe("FIX-7 — the shop's configured market flows through the chain", () => {
+  it(
+    "a shop configured AU/en produces records with country AU and the map stores AU/en",
+    async () => {
+      const harness = await makeHarness({
+        readShopMarket: async () => ({ country: "AU", language: "en" }),
+      });
+      const start = await harness.pipeline.start(SHOP);
+      if (!start.ok) throw new Error(`start failed: ${JSON.stringify(start)}`);
+      const job = await settled(harness.pipeline, start.job.job_id);
+      expect(job.status).toBe("complete");
+      expect(job.error).toBeNull();
+
+      // The map entry carries the shop's configuration.
+      const map = await harness.mapStore.current(SHOP);
+      expect(map?.country).toBe("AU");
+      expect(map?.language).toBe("en");
+
+      // …and every generated library record copies it — the acceptance
+      // criterion "a shop configured AU/en produces records with country AU".
+      const records = await harness.pipeline.current(SHOP);
+      expect(records.length).toBeGreaterThan(0);
+      for (const record of records) {
+        expect(record.country).toBe("AU");
+        expect(record.language).toBe("en");
+      }
+    },
+    // One recorded chain — the same 30s budget the FIX-4 chain test uses.
+    30_000,
+  );
+
+  it(
+    "an unconfigured shop's records carry the US/en fallback — the chain still completes",
+    async () => {
+      const harness = await makeHarness({
+        // Unwired reader = unconfigured shop.
+        readShopMarket: async () => null,
+      });
+      const start = await harness.pipeline.start(SHOP);
+      if (!start.ok) throw new Error(`start failed: ${JSON.stringify(start)}`);
+      const job = await settled(harness.pipeline, start.job.job_id);
+      expect(job.status).toBe("complete");
+      expect(job.error).toBeNull();
+
+      const records = await harness.pipeline.current(SHOP);
+      expect(records.length).toBeGreaterThan(0);
+      for (const record of records) {
+        expect(record.country).toBe("US");
+        expect(record.language).toBe("en");
+      }
+    },
+    30_000,
+  );
+});

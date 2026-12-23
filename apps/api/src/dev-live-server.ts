@@ -27,7 +27,7 @@ import { AnalyzePipeline } from "./pipeline.js";
 import { MemoryJobStore, MemoryLibraryStore } from "./store.js";
 import { buildApp } from "./app.js";
 import { registerShopifyRoutes } from "./shopify/routes.js";
-import { DrizzlePluginReadStore } from "./plugin/store.js";
+import { DrizzlePluginReadStore, DrizzlePluginShopMarketWriter } from "./plugin/store.js";
 import { BrandKnowledgePipeline } from "./plugin/brand-knowledge/pipeline.js";
 import {
   DrizzleBrandKnowledgeStore,
@@ -230,6 +230,8 @@ async function main(): Promise<void> {
       store: new DrizzlePluginReadStore(pluginDb),
       dataMode: "provider_measured",
       asOf: clock.isoNow(),
+      // FIX-7: the Settings market field writes through to the shops row.
+      shopMarketWriter: new DrizzlePluginShopMarketWriter(pluginDb),
       // The seed-backed intents pair is omitted: the library surface's
       // live read owns /v1/plugin/shops/:shop_id/intents here.
       omitIntentsRoutes: true,

@@ -16,19 +16,21 @@ import type { FastifyInstance } from "fastify";
 import { DEMO_SHOP_ID, SEED_AS_OF } from "@intentvisible/plugin-schema/seed";
 
 import { registerPluginRoutes } from "./routes.js";
-import { DrizzlePluginReadStore, openSeededPluginDb } from "./store.js";
+import { DrizzlePluginReadStore, DrizzlePluginShopMarketWriter, openSeededPluginDb } from "./store.js";
 import { buildCommissionLedger, gapBucket } from "./compute.js";
 import type { CommissionRow } from "./store.js";
 
 const SHOP = DEMO_SHOP_ID;
 const base = `/v1/plugin/shops/${SHOP}`;
 
-async function makeApp(): Promise<FastifyInstance> {
+async function makeApp(withMarketWriter = true): Promise<FastifyInstance> {
+  const db = await openSeededPluginDb();
   const app = Fastify();
   registerPluginRoutes(app, {
-    store: new DrizzlePluginReadStore(await openSeededPluginDb()),
+    store: new DrizzlePluginReadStore(db),
     dataMode: "llm_simulated",
     asOf: SEED_AS_OF,
+    ...(withMarketWriter ? { shopMarketWriter: new DrizzlePluginShopMarketWriter(db) } : {}),
   });
   return app;
 }
@@ -353,5 +355,69 @@ describe("pure reconciliation helpers", () => {
     const ledger = buildCommissionLedger({ orders: [], commissions: [commission, offset] });
     expect(ledger.totals).toEqual({ gross: 10, refunds: -10, net: 0 });
     expect(ledger.per_order[0]?.net_commission).toBe(0);
+  });
+});
+
+describe("shop market routes (FIX-7)", () => {
+  it("GET serves the shop's configured market — the seed configures US/en", async () => {
+    const app = await makeApp();
+    const res = await app.inject({ method: "GET", url: `${base}/market` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ shop_id: SHOP, country: "US", language: "en" });
+  });
+
+  it("PUT persists a new market and the change reads back", async () => {
+    const app = await makeApp();
+    const res = await app.inject({
+      method: "PUT",
+      url: `${base}/market`,
+      payload: { country: "AU", language: "en" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ shop_id: SHOP, country: "AU", language: "en" });
+    const readBack = await app.inject({ method: "GET", url: `${base}/market` });
+    expect(readBack.json()).toEqual({ shop_id: SHOP, country: "AU", language: "en" });
+  });
+
+  it("PUT rejects a malformed country with a typed invalid_request", async () => {
+    const app = await makeApp();
+    const res = await app.inject({
+      method: "PUT",
+      url: `${base}/market`,
+      payload: { country: "usa", language: "en" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.reason).toBe("invalid_request");
+  });
+
+  it("PATCH with nulls clears both halves together — never a half-configured row", async () => {
+    const app = await makeApp();
+    const res = await app.inject({
+      method: "PATCH",
+      url: `${base}/market`,
+      payload: { country: null, language: null },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ shop_id: SHOP, country: null, language: null });
+    const readBack = await app.inject({ method: "GET", url: `${base}/market` });
+    expect(readBack.json()).toEqual({ shop_id: SHOP, country: null, language: null });
+  });
+
+  it("404s an unknown shop on both GET and PUT", async () => {
+    const app = await makeApp();
+    const get = await app.inject({ method: "GET", url: "/v1/plugin/shops/shop_ghost/market" });
+    expect(get.statusCode).toBe(404);
+    const put = await app.inject({
+      method: "PUT",
+      url: "/v1/plugin/shops/shop_ghost/market",
+      payload: { country: "US", language: "en" },
+    });
+    expect(put.statusCode).toBe(404);
+  });
+
+  it("the market routes do not mount without the writer — no silently unbacked control", async () => {
+    const app = await makeApp(false);
+    const res = await app.inject({ method: "GET", url: `${base}/market` });
+    expect(res.statusCode).toBe(404);
   });
 });
