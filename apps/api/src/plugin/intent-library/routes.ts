@@ -11,6 +11,9 @@
  *     → 200 job (with warnings[] for degraded-but-completed steps) | 404
  *   GET /v1/plugin/intent-library?shop_id&stage&category&persona_id&priority&review_status
  *     → 200 { shop_id, records, facet_counts, pinned }
+ *       Retired records are excluded by default (FIX-2); passing
+ *       ?review_status=retired lists them. Facet counts always cover the
+ *       whole library, retired records included.
  *   GET /v1/plugin/intent-library/:intent_id?shop_id
  *     → 200 { record, chain } | 404
  *   PATCH /v1/plugin/intent-library/:intent_id
@@ -237,7 +240,14 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
           return false;
         }
       }
-      if (query.data.review_status !== undefined && record.review_status !== query.data.review_status) {
+      if (query.data.review_status !== undefined) {
+        if (record.review_status !== query.data.review_status) {
+          return false;
+        }
+      } else if (record.review_status === "retired") {
+        // FIX-2: retired records leave the default list — the merchant
+        // reads them back with ?review_status=retired. Facets still
+        // count them below (they describe the whole library).
         return false;
       }
       return true;
