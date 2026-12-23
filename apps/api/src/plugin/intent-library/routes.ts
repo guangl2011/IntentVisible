@@ -8,7 +8,7 @@
  *     → 202 { job } (async: T2 map → T3 expansion → planned T4/T5)
  *     → 409 generation_in_progress
  *   GET /v1/plugin/intent-library/jobs/:job_id
- *     → 200 job | 404
+ *     → 200 job (with warnings[] for degraded-but-completed steps) | 404
  *   GET /v1/plugin/intent-library?shop_id&stage&category&persona_id&priority&review_status
  *     → 200 { shop_id, records, facet_counts, pinned }
  *   GET /v1/plugin/intent-library/:intent_id?shop_id

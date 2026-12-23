@@ -813,12 +813,20 @@ export interface IntentLibraryJobStepPayload {
   detail?: string;
 }
 
+/** A step that degraded without failing the chain (e.g. treg unavailable). */
+export interface IntentLibraryJobWarningPayload {
+  step: string;
+  reason: string;
+  detail: string;
+}
+
 export interface IntentLibraryJobPayload {
   job_id: string;
   shop_id: string;
   status: IntentLibraryJobStatus;
   steps: IntentLibraryJobStepPayload[];
   records_written: number;
+  warnings: IntentLibraryJobWarningPayload[];
   error: { reason: string; detail: string } | null;
   created_at: string;
   updated_at: string;

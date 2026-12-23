@@ -11,6 +11,7 @@ import type { IntentLibraryJobPayload } from "../../../../lib/plugin/types";
 import { BackLink } from "../components/back-link";
 import {
   BulkReviewBar,
+  failedStepName,
   IntentLibraryFiltersBar,
   IntentLibraryTable,
   LibraryEmptyState,
@@ -186,6 +187,14 @@ export default function BuyerIntentsPage() {
               {jobActive ? t.libraryReport.regenerating : t.libraryReport.regenerate}
             </button>
             {jobActive ? <p className="muted" data-testid="library-regenerate-progress">{t.libraryReport.empty.generating}</p> : null}
+            {/* A failed regeneration is never silent and never dressed up
+                as a success: the failed step and its typed reason stay on
+                screen while the (stale) library remains visible below. */}
+            {job?.status === "failed" && job.error !== null ? (
+              <p className="error-text" data-testid="library-regenerate-error">
+                {t.libraryReport.failedStep(failedStepName(job), job.error.reason)} {job.error.detail}
+              </p>
+            ) : null}
           </div>
           <IntentLibraryFiltersBar facets={facets} filters={filters} onChange={setFilters} />
           <BulkReviewBar

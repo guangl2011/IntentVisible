@@ -50,6 +50,17 @@ export interface IntentLibraryJobError {
   detail: string;
 }
 
+/**
+ * A step that degraded without failing the chain (e.g. the T4 enrichment
+ * call's typed treg failure). The job still completes; the warning stays
+ * on the record so the merchant sees what was skipped, never swallowed.
+ */
+export interface IntentLibraryJobWarning {
+  step: IntentLibraryJobStepName;
+  reason: string;
+  detail: string;
+}
+
 export interface IntentLibraryJobRecord {
   job_id: string;
   shop_id: string;
@@ -58,6 +69,8 @@ export interface IntentLibraryJobRecord {
   steps: IntentLibraryJobStep[];
   /** Records written by the completed expansion step. */
   records_written: number;
+  /** Degraded-but-completed steps — empty on a clean run, in chain order. */
+  warnings: IntentLibraryJobWarning[];
   error: IntentLibraryJobError | null;
   created_at: string;
   updated_at: string;
@@ -68,7 +81,11 @@ export class MemoryIntentLibraryJobStore {
   private readonly jobIdsByShop = new Map<string, string[]>();
 
   async save(job: IntentLibraryJobRecord): Promise<void> {
-    this.jobs.set(job.job_id, { ...job, steps: job.steps.map((step) => ({ ...step })) });
+    this.jobs.set(job.job_id, {
+      ...job,
+      steps: job.steps.map((step) => ({ ...step })),
+      warnings: job.warnings.map((warning) => ({ ...warning })),
+    });
     const ids = this.jobIdsByShop.get(job.shop_id) ?? [];
     if (ids[ids.length - 1] !== job.job_id) {
       ids.push(job.job_id);
@@ -78,7 +95,13 @@ export class MemoryIntentLibraryJobStore {
 
   async get(jobId: string): Promise<IntentLibraryJobRecord | null> {
     const job = this.jobs.get(jobId);
-    return job ? { ...job, steps: job.steps.map((step) => ({ ...step })) } : null;
+    return job
+      ? {
+          ...job,
+          steps: job.steps.map((step) => ({ ...step })),
+          warnings: job.warnings.map((warning) => ({ ...warning })),
+        }
+      : null;
   }
 
   /** The shop's most recent job, terminal or not. */
@@ -95,7 +118,11 @@ export class MemoryIntentLibraryJobStore {
     for (let index = ids.length - 1; index >= 0; index -= 1) {
       const job = ids[index] === undefined ? undefined : this.jobs.get(ids[index]!);
       if (job && isActiveIntentLibraryJob(job.status)) {
-        return { ...job, steps: job.steps.map((step) => ({ ...step })) };
+        return {
+          ...job,
+          steps: job.steps.map((step) => ({ ...step })),
+          warnings: job.warnings.map((warning) => ({ ...warning })),
+        };
       }
     }
     return null;

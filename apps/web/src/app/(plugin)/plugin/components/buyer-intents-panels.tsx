@@ -304,6 +304,11 @@ export function BulkReviewBar({
   );
 }
 
+/** The name of the step a failed job died in — for the error surface. */
+export function failedStepName(job: IntentLibraryJobPayload): string {
+  return job.steps.find((step) => step.status === "failed")?.step ?? "unknown";
+}
+
 /** The empty state: the generate CTA plus live job progress — never fixture rows. */
 export function LibraryEmptyState({
   job,
@@ -325,7 +330,7 @@ export function LibraryEmptyState({
       {error !== null ? <p className="error-text">{error}</p> : null}
       {job?.error != null ? (
         <p className="error-text" data-testid="library-job-error">
-          {t.libraryReport.empty.failed}: {job.error.detail}
+          {t.libraryReport.failedStep(failedStepName(job), job.error.reason)} {job.error.detail}
         </p>
       ) : null}
       {job === null || job.status === "failed" ? (
