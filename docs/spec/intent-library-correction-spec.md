@@ -207,6 +207,35 @@ Implement §3. No other package changes. **Acceptance:** schema + JSON Schema + 
 
 ## 7. Spec amendments
 
+### 2026-12-23 — FIX-3: T5 respects approval, fails per intent, runs after landing URLs exist
+
+Amends §4 T5 and the generate-route chain order in §4 T3:
+
+- **Chain order.** The generation chain is T2 → T3 → **site-intent match** → T4 → T5: the
+  site-intent match runs over the freshly merged library records and `syncLandingUrls`
+  writes the matched URLs back **before** T4/T5, so the T5 pass sees the intent's real
+  landing pages (product-name grounding for gotcha #1 and `required_proof`). A typed match
+  failure — no map, no inventory, an `llm_assisted` outage — skips the step with a warning
+  and keeps `landing_urls` as stored (empty for fresh drafts); it never fails the chain.
+  The job's steps list gains `site_intent_match` between `intent_expansion` and
+  `demand_enrichment`.
+- **Prompt skip policy.** `runLibraryPromptGeneration` skips a record when it is
+  merchant-edited, when `review_status === "approved"` (approved text never changes behind
+  the merchant's back), or when it already carries a valid 5-prompt set whose inputs are
+  unchanged since generation — decided by the new optional v3 field
+  `prompts_input_digest` (a digest of intent name, pain point, scenario anchors, competitor
+  names and landing URLs, stored when prompts are written). `POST
+  /v1/plugin/intent-library/generate` accepts
+  `{regenerate_prompts: "missing" | "unapproved" | "all"}` (default `"missing"`):
+  `"missing"` regenerates only missing/invalid/stale sets; `"unapproved"` regenerates every
+  non-approved record; `"all"` also regenerates approved records and resets their
+  `review_status` to `"draft"`.
+- **Per-intent failure.** An intent whose prompt set exhausts its retries keeps its
+  previous prompts; a `prompt_generation_error: {intent_id, reason, detail}` rides the job
+  step detail and the job's warnings (step status `warning`, job `complete`). Successful
+  records are persisted as they complete. Only a run where ZERO attempted intents succeed
+  fails the step and the job (FIX-1 semantics unchanged).
+
 ### 2026-12-23 — FIX-2: regeneration preserves non-draft surface; dropped intents retire
 
 Amends §4 T3 (and the field table's `review_status` row in §3):

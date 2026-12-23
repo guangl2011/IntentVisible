@@ -260,6 +260,11 @@ async function main(): Promise<void> {
   // demo/e2e generate/regenerate journey exercises the genuine async
   // chain with zero network.
   const intentLibraryStore = new DrizzleIntentLibraryStore(pluginDb);
+  // FIX-3: the generation chain runs the site-intent match itself (in
+  // deterministic mode), so landing_urls exist before T4/T5. The demo
+  // SiteIntentPipeline is constructed in the returned composition below —
+  // the holder resolves it lazily.
+  const siteIntentRef: { current?: SiteIntentPipeline } = {};
   const intentLibraryPipeline = new IntentLibraryPipeline({
     mapPipeline: marketingMapPipeline,
     readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
@@ -275,6 +280,14 @@ async function main(): Promise<void> {
     clock,
     log: (...parts) => console.log(...parts),
     runDemandEnrichment: recordedDemandEnrichment(),
+    runSiteIntentMatch: (shopId) =>
+      siteIntentRef.current === undefined
+        ? Promise.resolve({
+            ok: false as const,
+            reason: "map_missing" as const,
+            detail: "site-intent pipeline not constructed yet",
+          })
+        : siteIntentRef.current.run(shopId, "deterministic"),
   });
 
   // The demo shop's seeded rows are pre-v3 intent_units (correction spec
@@ -384,7 +397,7 @@ async function main(): Promise<void> {
     // Intent Library and matched URLs sync back onto the records.
     siteIntent: {
       shops: new DrizzlePluginReadStore(pluginDb),
-      pipeline: new SiteIntentPipeline({
+      pipeline: (siteIntentRef.current = new SiteIntentPipeline({
         store: new DrizzleSiteIntentStore(pluginDb),
         readMarketingMap: (shopId) => marketingMapStore.current(shopId),
         readInventory: (shopId) => productInventoryStore.latest(shopId),
@@ -393,7 +406,7 @@ async function main(): Promise<void> {
           await intentLibraryPipeline.syncLandingUrls(shopId, run);
         },
         clock,
-      }),
+      })),
       dataMode: "llm_simulated",
     },
 

@@ -195,6 +195,12 @@
       "type": "boolean",
       "description": "FIX-2: a regeneration stopped producing this intent, but it is merchant-edited so it is never auto-retired — the flag surfaces it for the merchant's own retire/approve decision. Absent (false) on every other record; reset when a regeneration produces it again."
     },
+    "prompts_input_digest": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "FIX-3: the digest of the T5 prompt-generation inputs (intent name, pain point, scenario anchors, competitor names, landing URLs) taken when the record's prompts were last generated. Absent on records whose prompts predate the field. A stored digest that differs from the current inputs' digest means the prompts may be stale — the skip policy consults it; nothing else reads it."
+    },
     "generated_at": {
       "type": "string",
       "format": "date-time",

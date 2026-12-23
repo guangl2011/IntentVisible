@@ -46,6 +46,7 @@ import type { PluginReadStore } from "../store.js";
 import type { MarketingMapEntry } from "../marketing-map/store.js";
 import type { IntentLibraryPipeline } from "./pipeline.js";
 import type { IntentLibraryAuditEntry } from "./store.js";
+import { INTENT_LIBRARY_REGENERATE_PROMPTS } from "./job-store.js";
 
 export interface IntentLibraryDeps {
   /** Shop lookup — the same Drizzle read store the plugin surface uses. */
@@ -110,7 +111,16 @@ function firstIssue(error: z.ZodError): string {
 
 const ShopIdSchema = z.string().min(1);
 
-const GenerateBodySchema = z.strictObject({ shop_id: ShopIdSchema });
+const GenerateBodySchema = z.strictObject({
+  shop_id: ShopIdSchema,
+  /**
+   * FIX-3: the prompt-regeneration override. "missing" (default)
+   * regenerates only missing/invalid/stale sets; "unapproved" regenerates
+   * every non-approved record; "all" also regenerates approved records
+   * and resets their review_status to "draft".
+   */
+  regenerate_prompts: z.enum(INTENT_LIBRARY_REGENERATE_PROMPTS).optional(),
+});
 
 const ListQuerySchema = z.strictObject({
   shop_id: ShopIdSchema,
@@ -196,7 +206,9 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
     if (!shop) {
       return fail(reply, "not_found", `unknown shop id ${body.data.shop_id}`);
     }
-    const start = await deps.pipeline.start(shop.shopId);
+    const start = await deps.pipeline.start(shop.shopId, {
+      regeneratePrompts: body.data.regenerate_prompts,
+    });
     if (!start.ok) {
       return fail(reply, "generation_in_progress", start.detail);
     }

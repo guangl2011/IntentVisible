@@ -18,14 +18,19 @@ export function isActiveIntentLibraryJob(status: IntentLibraryJobStatus): boolea
   return ACTIVE_INTENT_LIBRARY_JOB_STATUSES.includes(status);
 }
 
-/** The T2 → T3 → T4 → T5 chain steps the correction spec defines. */
+/** The T2 → T3 → site-intent match → T4 → T5 chain (FIX-3 chain order). */
 export const INTENT_LIBRARY_JOB_STEPS = [
   "marketing_map",
   "intent_expansion",
+  "site_intent_match",
   "demand_enrichment",
   "prompt_generation",
 ] as const;
 export type IntentLibraryJobStepName = (typeof INTENT_LIBRARY_JOB_STEPS)[number];
+
+/** The explicit prompt-regeneration override (FIX-3); default "missing". */
+export const INTENT_LIBRARY_REGENERATE_PROMPTS = ["missing", "unapproved", "all"] as const;
+export type IntentLibraryRegeneratePrompts = (typeof INTENT_LIBRARY_REGENERATE_PROMPTS)[number];
 
 export type IntentLibraryJobStepStatus = "complete" | "failed" | "planned" | "warning";
 
@@ -71,6 +76,11 @@ export interface IntentLibraryJobRecord {
   records_written: number;
   /** Degraded-but-completed steps — empty on a clean run, in chain order. */
   warnings: IntentLibraryJobWarning[];
+  /**
+   * FIX-3: the prompt-regeneration override the job was started with;
+   * "missing" when the caller did not ask for one.
+   */
+  regenerate_prompts: IntentLibraryRegeneratePrompts;
   error: IntentLibraryJobError | null;
   created_at: string;
   updated_at: string;

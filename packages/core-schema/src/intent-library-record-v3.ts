@@ -233,6 +233,15 @@ export const IntentLibraryRecordV3Schema = z
      * every other record; reset when a regeneration produces it again.
      */
     stale: z.boolean().optional(),
+    /**
+     * FIX-3: the digest of the T5 prompt-generation inputs (intent name,
+     * pain point, scenario anchors, competitor names, landing URLs) taken
+     * when the record's prompts were last generated. Absent on records
+     * whose prompts predate the field. A stored digest that differs from
+     * the current inputs' digest means the prompts may be stale — the
+     * skip policy consults it; nothing else reads it.
+     */
+    prompts_input_digest: z.string().min(1).max(200).optional(),
     generated_at: IsoDateTimeSchema.optional(),
   })
   .superRefine((record, ctx) => {

@@ -141,6 +141,10 @@ async function main(): Promise<void> {
   });
 
   const intentLibraryStore = new DrizzleIntentLibraryStore(pluginDb);
+  // FIX-3: the generation chain runs the site-intent match itself (in
+  // deterministic mode), so landing_urls exist before T4/T5. The pipeline
+  // is constructed below — the holder resolves it lazily.
+  const siteIntentRef: { current?: SiteIntentPipeline } = {};
   const intentLibraryPipeline = new IntentLibraryPipeline({
     mapPipeline: marketingMapPipeline,
     readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
@@ -150,9 +154,17 @@ async function main(): Promise<void> {
     clock,
     log: (...parts) => console.log(...parts),
     runDemandEnrichment: recordedDemandEnrichment(),
+    runSiteIntentMatch: (shopId) =>
+      siteIntentRef.current === undefined
+        ? Promise.resolve({
+            ok: false as const,
+            reason: "map_missing" as const,
+            detail: "site-intent pipeline not constructed yet",
+          })
+        : siteIntentRef.current.run(shopId, "deterministic"),
   });
 
-  const siteIntentPipeline = new SiteIntentPipeline({
+  siteIntentRef.current = new SiteIntentPipeline({
     store: new DrizzleSiteIntentStore(pluginDb),
     readMarketingMap: (shopId) => marketingMapStore.current(shopId),
     readInventory: (shopId) => productInventoryStore.latest(shopId),
@@ -200,7 +212,7 @@ async function main(): Promise<void> {
     },
     siteIntent: {
       shops: new DrizzlePluginReadStore(pluginDb),
-      pipeline: siteIntentPipeline,
+      pipeline: siteIntentRef.current,
       dataMode: "provider_measured",
     },
     // Site-audit read: mounts unconditionally, renders no_data sections

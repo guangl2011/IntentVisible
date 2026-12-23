@@ -1027,18 +1027,24 @@ describe("FIX-2 — regeneration preserves what the draft does not own, retires 
     expect(after).not.toBeNull();
     // T3-owned content changed → the new version carries it.
     expect(after!.pain_point).toBe(newPainPoint);
-    expect(after!.intent_version).toBe(target.intent_version + 1);
+    // Two versions in this job: the T3 regeneration (pain_point), then
+    // FIX-3's T5 pass — the regeneration changed T5's inputs (pain_point,
+    // plus the landing_urls synced after the first job's T5), so the
+    // stored prompts_input_digest went stale and T5 re-consulted the
+    // model and stamped the fresh digest.
+    expect(after!.intent_version).toBe(target.intent_version + 2);
     // …and everything the draft does not own survived intact.
     expect(after!.landing_urls).toEqual(target.landing_urls);
     expect(after!.demand).toEqual(target.demand);
     expect(after!.priority).toEqual(target.priority);
     expect(after!.visibility_pct).toBe(target.visibility_pct);
     expect(after!.measurement_status).toBe(target.measurement_status);
-    // The regeneration write is the newest audit entry (T5 had nothing to
-    // change — the carried prompts are the live ones).
+    // Newest audit entry is the T5 pass (digest stamp); beneath it the
+    // T3 regeneration from the stored version.
     const audit = await harness.pipeline.audit(SHOP, target.intent_id);
-    expect(audit[0]!.changeSource).toBe("regeneration");
-    expect(audit[0]!.fromVersion).toBe(target.intent_version);
+    expect(audit[0]!.changeSource).toBe("prompt_generation");
+    expect(audit[1]!.changeSource).toBe("regeneration");
+    expect(audit[1]!.fromVersion).toBe(target.intent_version);
   });
 
   it("changed demand.keywords reset demand, then T4 re-measures it in the same job", async () => {
@@ -1197,5 +1203,222 @@ describe("FIX-2 — regeneration preserves what the draft does not own, retires 
     expect(
       (retiredBody.records[0] as { intent_id: string }).intent_id,
     ).toBe(target.intent_id);
+  });
+});
+
+describe("FIX-3 — T5 respects approval, fails per intent, and runs after landing URLs exist", () => {
+  /** The recorded expansion's first rv-daily-pain intent — deterministic. */
+  const TARGET_INTENT = "how long a power station runs a 12v fridge overnight";
+
+  /** The recorded adapter with every regenerated prompt suffixed — makes an "all" run visibly rewrite. */
+  function promptMutationAdapter(): LlmAdapter {
+    const recorded = recordedLibraryAdapter();
+    return {
+      complete: async (request) => {
+        const response = await recorded.complete(request);
+        if (request.system.includes("buyer-voice prompt writer")) {
+          const parsed = JSON.parse(response.text) as { prompts: { text: string }[] };
+          for (const prompt of parsed.prompts) {
+            prompt.text = `${prompt.text} v2`;
+          }
+          return { ...response, text: JSON.stringify(parsed) };
+        }
+        return response;
+      },
+    };
+  }
+
+  /** A second pipeline over the same store, wired to the real deterministic site-intent match. */
+  function secondPipelineWithSiteMatch(harness: TestHarness, adapter?: LlmAdapter): IntentLibraryPipeline {
+    const siteIntent = new SiteIntentPipeline({
+      store: new DrizzleSiteIntentStore(harness.db),
+      readMarketingMap: (shopId) => harness.mapStore.current(shopId),
+      readInventory: async () => INVENTORY,
+      readLibraryRecords: () => harness.store.currentRecords(SHOP),
+      clock: fixedClock,
+    });
+    return new IntentLibraryPipeline({
+      mapPipeline: harness.mapPipeline,
+      readBrandKnowledge: async () => KB,
+      readProductInventory: async () => INVENTORY,
+      store: harness.store,
+      adapter: adapter ?? recordedLibraryAdapter(),
+      clock: fixedClock,
+      runDemandEnrichment: recordedDemandEnrichment(),
+      runSiteIntentMatch: (shopId) => siteIntent.run(shopId, "deterministic"),
+    });
+  }
+
+  it("an approved intent keeps its prompts through a default regeneration — no new version", async () => {
+    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const first = await harness.pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    await settled(harness.pipeline, first.job.job_id);
+
+    const target = (await harness.pipeline.current(SHOP))[0]!;
+    const patched = await harness.pipeline.patch(SHOP, target.intent_id, { review_status: "approved" });
+    expect(patched.ok).toBe(true);
+    if (!patched.ok) return;
+    const approved = patched.record;
+
+    const second = await harness.pipeline.start(SHOP);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    const job = await settled(harness.pipeline, second.job.job_id);
+    expect(job.status).toBe("complete");
+
+    const after = await harness.pipeline.record(SHOP, target.intent_id);
+    expect(after!.intent_version).toBe(approved.intent_version);
+    expect(after!.review_status).toBe("approved");
+    expect(after!.prompts).toEqual(approved.prompts);
+    // The audit trail stops at the approval — the T5 skip wrote nothing.
+    expect((await harness.pipeline.audit(SHOP, target.intent_id))[0]!.toVersion).toBe(
+      approved.intent_version,
+    );
+  });
+
+  it("regenerate_prompts:'all' gives the approved intent new prompts and resets it to draft", async () => {
+    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const first = await harness.pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    await settled(harness.pipeline, first.job.job_id);
+
+    const target = (await harness.pipeline.current(SHOP))[0]!;
+    const patched = await harness.pipeline.patch(SHOP, target.intent_id, { review_status: "approved" });
+    expect(patched.ok).toBe(true);
+    if (!patched.ok) return;
+    const approved = patched.record;
+
+    const second = secondPipelineWithSiteMatch(harness, promptMutationAdapter());
+    const start = await second.start(SHOP, { regeneratePrompts: "all" });
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    const job = await settled(second, start.job.job_id);
+    expect(job.status).toBe("complete");
+
+    const after = await harness.pipeline.record(SHOP, target.intent_id);
+    expect(after!.review_status).toBe("draft");
+    expect(after!.intent_version).toBe(approved.intent_version + 1);
+    expect(after!.prompts.length).toBeGreaterThan(0);
+    expect(after!.prompts.every((prompt) => prompt.text.endsWith(" v2"))).toBe(true);
+    // The reset is audited as a prompt_generation write, not a merchant edit.
+    const latestAudit = (await harness.pipeline.audit(SHOP, target.intent_id))[0]!;
+    expect(latestAudit.toVersion).toBe(after!.intent_version);
+  });
+
+  it("1 of N intents returning invalid output → N-1 get prompts, step warning, job complete", async () => {
+    const recorded = recordedLibraryAdapter();
+    let targetCalls = 0;
+    const adapter: LlmAdapter = {
+      complete: async (request) => {
+        if (request.system.includes("buyer-voice prompt writer") && request.user.includes(TARGET_INTENT)) {
+          targetCalls += 1;
+          return { text: "not json at all", model: MODEL };
+        }
+        return recorded.complete(request);
+      },
+    };
+    const harness = makeHarness({ adapter, runDemandEnrichment: recordedDemandEnrichment() });
+    const start = await harness.pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const job = await settled(harness.pipeline, start.job.job_id);
+    expect(job.status).toBe("complete");
+    expect(job.error).toBeNull();
+
+    // The step degrades to warning with the typed error on the step detail.
+    const step = job.steps.find((entry) => entry.step === "prompt_generation")!;
+    expect(step.status).toBe("warning");
+    expect(step.detail).toContain("prompt_generation_error");
+    // Exactly one job warning, naming the failed intent.
+    const promptWarnings = job.warnings.filter((warning) => warning.step === "prompt_generation");
+    expect(promptWarnings).toHaveLength(1);
+    expect(promptWarnings[0]!.detail).toContain(TARGET_INTENT);
+    // The retry budget was actually spent on the failing intent.
+    expect(targetCalls).toBeGreaterThanOrEqual(3);
+
+    // N-1 intents keep their generated prompts; the failed one keeps its seed.
+    const records = await harness.pipeline.current(SHOP);
+    const failed = records.find((record) => record.intent_name === TARGET_INTENT)!;
+    expect(failed.prompts).toHaveLength(1);
+    const succeeded = records.filter((record) => record.intent_name !== TARGET_INTENT);
+    expect(succeeded.length).toBeGreaterThan(0);
+    for (const record of succeeded) {
+      expect(record.prompts).toHaveLength(5);
+      expect(record.prompts_input_digest).toBeDefined();
+    }
+  });
+
+  it("the chain runs the site-intent match before T4/T5 — matched records enter T5 with landing URLs", async () => {
+    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const pipeline = secondPipelineWithSiteMatch(harness);
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const job = await settled(pipeline, start.job.job_id);
+    expect(job.status).toBe("complete");
+    // FIX-3 chain order, in the job's own step list.
+    expect(job.steps.map((entry) => entry.step)).toEqual([
+      "marketing_map",
+      "intent_expansion",
+      "site_intent_match",
+      "demand_enrichment",
+      "prompt_generation",
+    ]);
+    expect(job.steps.find((entry) => entry.step === "site_intent_match")).toMatchObject({
+      status: "complete",
+    });
+
+    // At least one record was matched and synced BEFORE T5 — its prompts
+    // carry the digest of inputs that include the landing URLs.
+    const matched = (await harness.pipeline.current(SHOP)).filter(
+      (record) => record.landing_urls.length > 0,
+    );
+    expect(matched.length).toBeGreaterThan(0);
+    for (const record of matched) {
+      expect(record.prompts_input_digest).toBeDefined();
+      // gotcha #1 with non-empty productNames: the use-case prompts name
+      // no product (the validator rejected a naming attempt at generation
+      // time — proven at the engine level; here the flags stay honest).
+      for (const prompt of record.prompts.filter((entry) => entry.funnel_stage === "use_case_scenario")) {
+        expect(prompt.branded).toBe(false);
+      }
+    }
+  });
+
+  it("no inventory → the site-intent step warns and landing_urls stay empty", async () => {
+    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const pipeline = new IntentLibraryPipeline({
+      mapPipeline: harness.mapPipeline,
+      readBrandKnowledge: async () => KB,
+      readProductInventory: async () => INVENTORY,
+      store: harness.store,
+      adapter: recordedLibraryAdapter(),
+      clock: fixedClock,
+      runDemandEnrichment: recordedDemandEnrichment(),
+      runSiteIntentMatch: async () => ({
+        ok: false,
+        reason: "inventory_missing",
+        detail: "no product landing-page inventory for this shop yet — run a discovery pass first",
+      }),
+    });
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const job = await settled(pipeline, start.job.job_id);
+    expect(job.status).toBe("complete");
+    const matchStep = job.steps.find((entry) => entry.step === "site_intent_match")!;
+    expect(matchStep.status).toBe("warning");
+    expect(matchStep.detail).toContain("inventory_missing");
+    expect(job.warnings.some((warning) => warning.step === "site_intent_match")).toBe(true);
+    // Honest coverage gap, never a placeholder.
+    for (const record of await harness.pipeline.current(SHOP)) {
+      expect(record.landing_urls).toEqual([]);
+    }
   });
 });

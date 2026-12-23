@@ -21,7 +21,24 @@
  *
  * Merchant-edited records are skipped entirely: spec §3 — regeneration
  * must not overwrite edited fields.
+ *
+ * FIX-3 skip policy: a record is also skipped when it is approved (the
+ * merchant approved that exact text — silent regeneration would change
+ * approved copy behind their back) or when it already carries a valid
+ * 5-prompt set whose inputs are unchanged since generation (an
+ * idempotent rerun must not spend LLM calls, let alone rewrite
+ * prompts). The "inputs unchanged" test compares the record's stored
+ * `prompts_input_digest` against the current inputs' digest. The
+ * explicit `regenerate` override loosens the policy in three steps:
+ * "missing" (the default) regenerates only sets that are missing or
+ * stale; "unapproved" regenerates every non-approved record; "all" also
+ * regenerates approved ones and resets their review_status to "draft".
+ * Failures are per intent: a record whose set exhausts its retry budget
+ * keeps its previous prompts, the failure is reported to the caller, and
+ * only a run where ZERO intents succeed fails.
  */
+
+import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
@@ -145,6 +162,106 @@ export function isGroundedRequiredProof(
   return productNames.some((name) =>
     (name.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).some((token) => proofTokens.has(token)),
   );
+}
+
+// ---------------------------------------------------------------------------
+// FIX-3 skip policy: digest + per-record decision
+// ---------------------------------------------------------------------------
+
+/** How eagerly a prompt-generation run regenerates existing prompt sets. */
+export type PromptRegeneratePolicy = "missing" | "unapproved" | "all";
+
+/** The inputs a generated prompt set is a function of (FIX-3 skip policy). */
+export interface PromptsInputFingerprint {
+  intentName: string;
+  painPoint: string;
+  scenarioId: string;
+  scenarioType: string;
+  competitorNames: readonly string[];
+  landingUrls: readonly string[];
+}
+
+/**
+ * The stable digest of the T5 prompt-generation inputs. Stored on the
+ * record as `prompts_input_digest` when prompts are written; a later run
+ * recomputes it and a mismatch means the inputs changed since generation
+ * (the prompts may be stale). Sorted arrays — order is the model's
+ * phrasing, not an input change.
+ */
+export function promptsInputDigest(inputs: PromptsInputFingerprint): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        intent_name: inputs.intentName,
+        pain_point: inputs.painPoint,
+        scenario_id: inputs.scenarioId,
+        scenario_type: inputs.scenarioType,
+        competitors: [...inputs.competitorNames].sort(),
+        landing_urls: [...inputs.landingUrls].sort(),
+      }),
+    )
+    .digest("hex");
+}
+
+/** True when the record's stored prompts form the fixed 5-prompt composition. */
+export function hasValidPromptComposition(record: IntentLibraryRecordV3): boolean {
+  const counts: Record<FunnelStage, number> = {
+    category_discovery: 0,
+    use_case_scenario: 0,
+    head_to_head_comparison: 0,
+    trust_support_purchase_validation: 0,
+  };
+  for (const prompt of record.prompts) {
+    counts[prompt.funnel_stage] += 1;
+  }
+  return Object.entries(PROMPT_STAGE_COMPOSITION).every(
+    ([stage, expected]) => counts[stage as FunnelStage] === expected,
+  );
+}
+
+/** Why a record's prompts were left untouched, when they were. */
+export type PromptSkipReason =
+  | "merchant_edited"
+  | "approved"
+  | "composition_valid_inputs_unchanged"
+  | "composition_valid_missing_policy";
+
+export type PromptSkipDecision = { skip: false } | { skip: true; reason: PromptSkipReason };
+
+/**
+ * The per-record skip decision (FIX-3). `digestUnchanged` is the stored
+ * `prompts_input_digest` matching the current inputs — absent means
+ * unknown, which can only be proven changed, never proven unchanged.
+ *
+ * - "missing" (default): regenerate a missing/invalid composition or a
+ *   stale one (inputs changed since generation) — never a valid,
+ *   provably unchanged set.
+ * - "unapproved": every non-approved, non-merchant-edited record — the
+ *   digest no longer protects an unapproved set.
+ * - "all": everything merchant-edited excepted; approved records get
+ *   regenerated and their review_status reset to "draft".
+ */
+export function promptSkipDecision(
+  record: IntentLibraryRecordV3,
+  policy: PromptRegeneratePolicy,
+  digestUnchanged: boolean,
+): PromptSkipDecision {
+  if (record.merchant_edited) {
+    return { skip: true, reason: "merchant_edited" };
+  }
+  if (policy === "all") {
+    return { skip: false };
+  }
+  if (record.review_status === "approved") {
+    return { skip: true, reason: "approved" };
+  }
+  if (!hasValidPromptComposition(record)) {
+    return { skip: false };
+  }
+  if (policy === "unapproved") {
+    return { skip: false };
+  }
+  return digestUnchanged ? { skip: true, reason: "composition_valid_inputs_unchanged" } : { skip: false };
 }
 
 /** Everything the per-intent validators check against. */
@@ -321,6 +438,17 @@ export interface LibraryPromptGenerationInput {
   titlesByUrl?: ReadonlyMap<string, string>;
   retry?: Partial<RetryOptions>;
   generatedAt: string;
+  /**
+   * FIX-3: how eagerly existing prompt sets regenerate — see
+   * promptSkipDecision. Default "missing".
+   */
+  regenerate?: PromptRegeneratePolicy;
+  /**
+   * FIX-3: called the moment a record's new version is final, so the
+   * caller can persist incrementally — a later intent's failure never
+   * discards an earlier intent's written prompts.
+   */
+  onRecord?: (record: IntentLibraryRecordV3) => Promise<void>;
 }
 
 export interface LibraryPromptGenerationDeps {
@@ -329,11 +457,25 @@ export interface LibraryPromptGenerationDeps {
   log?: (...parts: unknown[]) => void;
 }
 
+/** One intent's exhausted prompt-generation attempts (FIX-3). */
+export interface PromptGenerationFailure {
+  intent_id: string;
+  intent_name: string;
+  reason: string;
+  detail: string;
+}
+
 export interface PromptGenerationReport {
   intent_count: number;
   prompted_count: number;
   merchant_edited_skipped: number;
+  /** Approved records whose prompts were kept (FIX-3). */
+  approved_skipped: number;
+  /** Valid, provably-unchanged sets the rerun left alone (FIX-3). */
+  unchanged_skipped: number;
   prompt_count: number;
+  /** Per-intent failures that did not fail the run (FIX-3). */
+  failures: PromptGenerationFailure[];
 }
 
 export type LibraryPromptGenerationOutcome =
@@ -366,21 +508,54 @@ export async function runLibraryPromptGeneration(
   const usedPromptIds = new Set<string>(
     input.records.flatMap((record) => record.prompts.map((prompt) => prompt.prompt_id)),
   );
+  const policy = input.regenerate ?? "missing";
 
   const updated: IntentLibraryRecordV3[] = [];
+  const failures: PromptGenerationFailure[] = [];
+  let attempted = 0;
   let prompted = 0;
-  let promptCount = 0;
   let merchantEditedSkipped = 0;
+  let approvedSkipped = 0;
+  let unchangedSkipped = 0;
+  let promptCount = 0;
   let model = "";
 
   for (const record of input.records) {
-    if (record.merchant_edited) {
-      merchantEditedSkipped += 1;
-      deps.log?.(
-        `[prompt-generation] intent ${record.intent_id} is merchant-edited — prompts kept, not regenerated`,
-      );
+    // FIX-3: the per-record skip decision comes first — a skipped record
+    // costs no LLM call and keeps its prompts, review state and digest.
+    const currentDigest = promptsInputDigest({
+      intentName: record.intent_name,
+      painPoint: record.pain_point,
+      scenarioId: record.scenario_id,
+      scenarioType: record.scenario_type,
+      competitorNames,
+      landingUrls: record.landing_urls,
+    });
+    const decision = promptSkipDecision(
+      record,
+      policy,
+      record.prompts_input_digest === currentDigest,
+    );
+    if (decision.skip) {
+      if (decision.reason === "merchant_edited") {
+        merchantEditedSkipped += 1;
+        deps.log?.(
+          `[prompt-generation] intent ${record.intent_id} is merchant-edited — prompts kept, not regenerated`,
+        );
+      } else if (decision.reason === "approved") {
+        approvedSkipped += 1;
+        deps.log?.(
+          `[prompt-generation] intent ${record.intent_id} is approved — prompts kept, not regenerated`,
+        );
+      } else {
+        unchangedSkipped += 1;
+        deps.log?.(
+          `[prompt-generation] intent ${record.intent_id} has its 5-prompt set and unchanged inputs — skipped`,
+        );
+      }
       continue;
     }
+    attempted += 1;
 
     const persona = personaById.get(record.persona_id);
     const scenario = scenarioById.get(record.scenario_id);
@@ -439,7 +614,16 @@ export async function runLibraryPromptGeneration(
       model = result.response.model;
     } catch (error) {
       if (error instanceof StageAFailure) {
-        return { ok: false, reason: error.reason, detail: `intent ${record.intent_id}: ${error.detail}` };
+        // FIX-3: one intent's exhausted retries fail that intent, not the
+        // run — its previous prompts stay, the failure is reported to the
+        // caller, and the intents already written keep their sets.
+        failures.push({
+          intent_id: record.intent_id,
+          intent_name: record.intent_name,
+          reason: error.reason,
+          detail: error.detail,
+        });
+        continue;
       }
       throw error;
     }
@@ -463,6 +647,11 @@ export async function runLibraryPromptGeneration(
     // Idempotent rerun: when the stored record already carries this exact
     // composition (same prompts, same required proof), no new version is
     // written — regeneration without change leaves review state alone.
+    // The exception is FIX-3's "all" override on an approved record: the
+    // merchant asked for new prompts, so the version is written and
+    // review_status returns to "draft" even when the set came back
+    // identical.
+    const approvedReset = policy === "all" && record.review_status === "approved";
     const compositionUnchanged =
       prompts.length === record.prompts.length &&
       prompts.every((prompt, index) => {
@@ -475,25 +664,53 @@ export async function runLibraryPromptGeneration(
           stored.language === prompt.language
         );
       });
-    if (compositionUnchanged && record.recommended_content.required_proof === parsed.required_proof) {
+    // Identical output is still written once when the stored digest is
+    // stale (inputs changed since the last generation): stamping the new
+    // digest is what makes the NEXT run skip — without it a deterministic
+    // model would be re-consulted on every job. (FIX-3)
+    if (
+      compositionUnchanged &&
+      record.recommended_content.required_proof === parsed.required_proof &&
+      !approvedReset &&
+      record.prompts_input_digest === currentDigest
+    ) {
       promptCount += prompts.length;
       continue;
     }
 
     // The v3 contract is the write gate — a shape violation throws, it is
     // never silently kept.
-    updated.push(
-      IntentLibraryRecordV3Schema.parse({
-        ...record,
-        intent_version: record.intent_version + 1,
-        prompts,
-        recommended_content: { ...record.recommended_content, required_proof: parsed.required_proof },
-        generation_model: model,
-        generated_at: input.generatedAt,
-      }),
-    );
+    const updatedRecord = IntentLibraryRecordV3Schema.parse({
+      ...record,
+      intent_version: record.intent_version + 1,
+      prompts,
+      review_status: approvedReset ? ("draft" as const) : record.review_status,
+      recommended_content: { ...record.recommended_content, required_proof: parsed.required_proof },
+      // FIX-3: the digest the next run's skip decision compares against.
+      prompts_input_digest: currentDigest,
+      generation_model: model,
+      generated_at: input.generatedAt,
+    });
+    updated.push(updatedRecord);
     prompted += 1;
     promptCount += prompts.length;
+    // FIX-3: persist the successful record now — a later intent's
+    // failure never rolls this write back.
+    await input.onRecord?.(updatedRecord);
+  }
+
+  // FIX-3: only a run where ZERO attempted intents succeeded fails — a
+  // partial success completes with per-intent failures reported in the
+  // step warnings.
+  if (attempted > 0 && attempted === failures.length) {
+    const reason = failures.some((failure) => failure.reason === "llm_unavailable")
+      ? "llm_unavailable"
+      : "llm_invalid_output";
+    return {
+      ok: false,
+      reason,
+      detail: failures.map((failure) => `intent ${failure.intent_id}: ${failure.detail}`).join("; "),
+    };
   }
 
   return {
@@ -504,7 +721,10 @@ export async function runLibraryPromptGeneration(
       intent_count: input.records.length,
       prompted_count: prompted,
       merchant_edited_skipped: merchantEditedSkipped,
+      approved_skipped: approvedSkipped,
+      unchanged_skipped: unchangedSkipped,
       prompt_count: promptCount,
+      failures,
     },
   };
 }
