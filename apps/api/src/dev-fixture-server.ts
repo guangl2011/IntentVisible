@@ -40,6 +40,7 @@ import { KnowledgeFileStore } from "./plugin/brand-knowledge/knowledge-file-stor
 import { TregDataForSeoClient, TregAiSearchClient } from "@intentvisible/plugin-logic";
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
 import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
+import { DrizzleIntentLibraryJobStore } from "./plugin/intent-library/job-store-drizzle.js";
 import { MarketingMapPipeline } from "./plugin/marketing-map/pipeline.js";
 import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
@@ -271,6 +272,13 @@ async function main(): Promise<void> {
   // deterministic mode), so landing_urls exist before T4/T5. The demo
   // SiteIntentPipeline is constructed in the returned composition below —
   // the holder resolves it lazily.
+  // FIX-10: jobs persist like production; the boot sweep fails jobs a
+  // dead process left active.
+  const intentLibraryJobStore = new DrizzleIntentLibraryJobStore(pluginDb);
+  const swept = await intentLibraryJobStore.failInterrupted(clock.isoNow());
+  if (swept.length > 0) {
+    console.log(`[intent-library] boot sweep: failed interrupted job(s) ${swept.join(", ")}`);
+  }
   const siteIntentRef: { current?: SiteIntentPipeline } = {};
   const intentLibraryPipeline = new IntentLibraryPipeline({
     mapPipeline: marketingMapPipeline,
@@ -295,6 +303,7 @@ async function main(): Promise<void> {
             detail: "site-intent pipeline not constructed yet",
           })
         : siteIntentRef.current.run(shopId, "deterministic"),
+    jobs: intentLibraryJobStore,
   });
 
   // The demo shop's seeded rows are pre-v3 intent_units (correction spec

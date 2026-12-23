@@ -930,6 +930,19 @@ const en = {
       regeneration: "regeneration (merchant edits preserved)",
       initial_generation: "initial generation",
       import: "imported",
+      // FIX-10: one human sentence per audit changeSource — the version
+      // history renders these instead of the raw patch JSON. Unknown
+      // sources fall back to their machine name on the page.
+      sentence: {
+        merchant_edit: (fields: string) => `Merchant edited ${fields}.`,
+        regeneration: () => "Regenerated from the Brand Knowledge base — content fields refreshed; merchant edits preserved.",
+        regeneration_retired: () => "Retired — a regeneration no longer produces this intent; its history stays readable.",
+        demand_enrichment: (runId: string) => `Demand measured from keyword-enrichment run ${runId}.`,
+        prompt_generation: (model: string) => `Buyer prompts generated with model ${model}.`,
+        site_intent_match: (runId: string) => `Landing pages updated from site-intent match run ${runId}.`,
+        visibility_run: (runId: string) => `Visibility measured from monitoring run ${runId}.`,
+        rescore: () => "Priority recalculated from the stored demand, fit and visibility.",
+      },
     },
     review: { draft: "Draft", approved: "Approved", rejected: "Rejected", retired: "Retired" },
   },
@@ -2057,6 +2070,19 @@ export const zh: Dictionary = {
       regeneration: "重新生成（保留商家修改）",
       initial_generation: "首次生成",
       import: "导入",
+      // FIX-10: one human sentence per audit changeSource — the version
+      // history renders these instead of the raw patch JSON. Unknown
+      // sources fall back to their machine name on the page.
+      sentence: {
+        merchant_edit: (fields: string) => `商家修改了${fields}。`,
+        regeneration: () => "从品牌知识库重新生成——内容字段已刷新；商家修改已保留。",
+        regeneration_retired: () => "已退役——重新生成不再产出该意图；其历史记录仍可查看。",
+        demand_enrichment: (runId: string) => `搜索需求来自关键词扩展运行 ${runId}。`,
+        prompt_generation: (model: string) => `买家 prompts 由模型 ${model} 生成。`,
+        site_intent_match: (runId: string) => `落地页来自站点意图匹配运行 ${runId}。`,
+        visibility_run: (runId: string) => `可见率来自监测运行 ${runId}。`,
+        rescore: () => "优先级基于已存储的搜索需求、契合度与可见率重新计算。",
+      },
     },
     review: { draft: "草稿", approved: "已批准", rejected: "已驳回", retired: "已退役" },
   },

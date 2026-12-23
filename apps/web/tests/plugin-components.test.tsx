@@ -15,8 +15,11 @@ import {
   IntentLibraryFiltersBar,
   IntentLibraryTable,
   LibraryEmptyState,
+  auditSentence,
   groupByPersonaStage,
+  personaFacetLabel,
 } from "../src/app/(plugin)/plugin/components/buyer-intents-panels";
+
 import { CommissionPanels } from "../src/app/(plugin)/plugin/components/commission-panels";
 import {
   MarketingMapBoard,
@@ -787,5 +790,137 @@ describe("DemoBanner (FIX-6) — keyed on the data source, not data_mode", () =>
 
   it("renders nothing for live — absence is the live state", () => {
     expect(renderToStaticMarkup(<DemoBanner dataSource="live" />)).not.toContain("demo-banner");
+  });
+});
+
+describe("FIX-10 — persona facet labels name the persona, not the id", () => {
+  const noop = () => undefined;
+  const facets = {
+    buyer_stage: { Comparison: 1, "Solution Research": 2 },
+    intent_category: { Comparison: 1, Feature: 1, Compatibility: 1 },
+    priority: { S: 1, unscored: 2 },
+    review_status: { draft: 2, pending_review: 1 },
+    persona: { persona_rv: 1, persona_van: 1, persona_cabin: 1 },
+  };
+  const personaNames = Object.fromEntries(
+    INTENT_LIBRARY_RECORDS.map((record) => [record.persona_id, record.persona]),
+  );
+  const htmlOf = () => {
+    return renderToStaticMarkup(
+      <IntentLibraryFiltersBar
+        facets={facets}
+        filters={{}}
+        onChange={noop}
+        personaNames={personaNames}
+      />,
+    );
+  };
+
+  it("labels each persona option with its name and count, value stays persona_id", () => {
+    const html = htmlOf();
+    expect(html).toContain('value="persona_rv"');
+    expect(html).toContain("Overlanding weekend planner (1)");
+    expect(html).toContain("Van-life weekend cook (1)");
+    expect(html).toContain("Off-grid cabin owner (1)");
+    // The raw ids never surface as labels.
+    expect(html).not.toContain(">persona_rv<");
+    expect(html).not.toContain(">persona_van<");
+    expect(html).not.toContain(">persona_cabin<");
+  });
+
+  it("falls back to the id when a persona has no name on record", () => {
+    expect(personaFacetLabel("persona_unknown", 2, undefined)).toBe("persona_unknown (2)");
+    expect(personaFacetLabel("persona_rv", 1, "Overlanding weekend planner")).toBe(
+      "Overlanding weekend planner (1)",
+    );
+  });
+
+  it("renders the same name-labeled options in zh", () => {
+    const html = htmlOf();
+    expect(html).toContain('value="persona_rv"');
+    expect(html).toContain("Overlanding weekend planner (1)");
+    expect(html).not.toContain(">persona_rv<");
+  });
+});
+
+describe("FIX-10 — version history speaks human per changeSource (en + zh)", () => {
+  const en = dictionaryFor("en").intentDetail.audit;
+  const zh = dictionaryFor("zh").intentDetail.audit;
+
+  it("renders a merchant edit as a sentence naming the edited fields", () => {
+    const entry = {
+      fromVersion: 3,
+      changeSource: "merchant_edit",
+      patch: JSON.stringify({ intent_name: "New name", review_status: "approved" }),
+    };
+    expect(auditSentence(entry, en)).toBe("Merchant edited intent_name, review_status.");
+    expect(auditSentence(entry, zh)).toBe("商家修改了intent_name, review_status。");
+  });
+
+  it("renders a merchant edit with no known fields without inventing any", () => {
+    const entry = { fromVersion: 2, changeSource: "merchant_edit", patch: "{}" };
+    expect(auditSentence(entry, en)).toBe("Merchant edited .");
+  });
+
+  it("renders every run-backed source with its run id or model", () => {
+    const cases: [string, Record<string, unknown>, string, string][] = [
+      [
+        "demand_enrichment",
+        { enrichment_run_id: "enr_9", enrichment_version: 2 },
+        "Demand measured from keyword-enrichment run enr_9.",
+        "搜索需求来自关键词扩展运行 enr_9。",
+      ],
+      [
+        "prompt_generation",
+        { generation_model: "gpt-test-1" },
+        "Buyer prompts generated with model gpt-test-1.",
+        "买家 prompts 由模型 gpt-test-1 生成。",
+      ],
+      [
+        "site_intent_match",
+        { site_intent_run_id: "sim_5", site_intent_version: 3 },
+        "Landing pages updated from site-intent match run sim_5.",
+        "落地页来自站点意图匹配运行 sim_5。",
+      ],
+      [
+        "visibility_run",
+        { visibility_run_id: "vis_2", visibility_run_version: 1 },
+        "Visibility measured from monitoring run vis_2.",
+        "可见率来自监测运行 vis_2。",
+      ],
+    ];
+    for (const [changeSource, patch, expectedEn, expectedZh] of cases) {
+      const entry = { fromVersion: 1, changeSource, patch: JSON.stringify(patch) };
+      expect(auditSentence(entry, en)).toBe(expectedEn);
+      expect(auditSentence(entry, zh)).toBe(expectedZh);
+    }
+  });
+
+  it("renders the parameterless sources as plain sentences in both locales", () => {
+    for (const changeSource of ["regeneration", "regeneration_retired", "rescore"]) {
+      const entry = { fromVersion: 1, changeSource, patch: "{}" };
+      expect(auditSentence(entry, en)).not.toBe(changeSource);
+      expect(auditSentence(entry, zh)).not.toBe(changeSource);
+      expect(auditSentence(entry, en)).not.toContain("{");
+      expect(auditSentence(entry, zh)).not.toContain("{");
+    }
+    expect(auditSentence({ fromVersion: 1, changeSource: "regeneration", patch: "{}" }, en)).toBe(
+      "Regenerated from the Brand Knowledge base — content fields refreshed; merchant edits preserved.",
+    );
+    expect(
+      auditSentence({ fromVersion: 1, changeSource: "regeneration_retired", patch: "{}" }, zh),
+    ).toBe("已退役——重新生成不再产出该意图；其历史记录仍可查看。");
+  });
+
+  it("surfaces an unknown changeSource as its machine name, never dressed up", () => {
+    const entry = { fromVersion: 1, changeSource: "something_new", patch: "{}" };
+    expect(auditSentence(entry, en)).toBe("something_new");
+    expect(auditSentence(entry, zh)).toBe("something_new");
+  });
+
+  it("renders a malformed stored patch as a sentence, never raw JSON", () => {
+    const entry = { fromVersion: 1, changeSource: "regeneration", patch: "{not json" };
+    expect(auditSentence(entry, en)).toContain("Regenerated");
+    expect(auditSentence(entry, en)).not.toContain("not json");
   });
 });

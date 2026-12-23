@@ -7,6 +7,7 @@ import type {
   IntentLibraryRecordPayload,
 } from "../../../../lib/plugin/types";
 import { useT } from "../../../../lib/plugin/i18n/locale";
+import type { Dictionary } from "../../../../lib/plugin/i18n/dictionary";
 
 /**
  * Buyer Intent Report panels (correction spec §4 T6): the v3 library as
@@ -124,13 +125,21 @@ export function IntentLibraryFiltersBar({
   facets,
   filters,
   onChange,
+  personaNames = {},
 }: {
   facets: FacetCounts;
   filters: LibraryFilters;
   onChange: (next: LibraryFilters) => void;
+  /** FIX-10: persona_id → display name, built by the caller from the
+   * records' own `persona` field. A missing name falls back to the id. */
+  personaNames?: Record<string, string>;
 }) {
   const t = useT();
-  const personaNames = Object.keys(facets.persona).sort();
+  // FIX-10: the facet's label is the persona NAME (what a merchant says),
+  // its value the persona_id (what the API filters on). The id→name map
+  // comes from the whole-library facet counts' paired name facet — every
+  // record carries both fields, so the counts always see both sides.
+  const personaIdKeys = Object.keys(facets.persona).sort();
   const select = (
     key: keyof LibraryFilters,
     label: string,
@@ -160,7 +169,10 @@ export function IntentLibraryFiltersBar({
       {select(
         "personaId",
         t.libraryReport.filters.persona,
-        personaNames.map((id) => ({ value: id, label: id })),
+        personaIdKeys.map((id) => ({
+          value: id,
+          label: personaFacetLabel(id, facets.persona[id] ?? 0, personaNames[id]),
+        })),
         filters.personaId,
       )}
       {select(
@@ -184,6 +196,20 @@ function keysWithCounts(facet: Record<string, number>): { value: string; label: 
   return Object.entries(facet)
     .sort(([a], [b]) => (a === "unscored" ? 1 : b === "unscored" ? -1 : a.localeCompare(b)))
     .map(([value, count]) => ({ value, label: `${value} (${count})` }));
+}
+
+/**
+ * FIX-10: the persona facet option's human label — the persona's name
+ * followed by its facet count, never the raw persona_id. The name comes
+ * from the server's paired persona-name facet (keyed by id); an id with
+ * no name on record falls back to the id itself rather than inventing one.
+ */
+export function personaFacetLabel(
+  personaId: string,
+  count: number,
+  name: string | undefined,
+): string {
+  return `${name ?? personaId} (${count})`;
 }
 
 /** The persona × stage grouped review table with per-row selection. */
@@ -307,6 +333,76 @@ export function BulkReviewBar({
 /** The name of the step a failed job died in — for the error surface. */
 export function failedStepName(job: IntentLibraryJobPayload): string {
   return job.steps.find((step) => step.status === "failed")?.step ?? "unknown";
+}
+
+/** The audit entry payload the detail page reads (the API chain.audit rows). */
+export interface AuditEntryInput {
+  fromVersion: number;
+  changeSource: string;
+  patch: string;
+}
+
+/** The field names a merchant PATCH's raw patch JSON names, in wire order. */
+const PATCH_FIELD_LABELS: Record<string, string> = {
+  intent_name: "intent_name",
+  pain_point: "pain_point",
+  prompts: "prompts",
+  recommended_content: "recommended_content",
+  review_status: "review_status",
+};
+
+/**
+ * FIX-10: one human sentence per version-history audit entry, keyed by the
+ * audit trail's change_source — never the raw patch JSON. Merchant edits
+ * name the fields they changed (from the stored patch); run-backed sources
+ * name their run id (or the generating model) from the stored patch; pure
+ * code events (regeneration, retirement, rescore) need no parameter.
+ * A changeSource the sentence table does not know falls back to its
+ * machine name — an unknown source is surfaced, never dressed up.
+ */
+export function auditSentence(entry: AuditEntryInput, t: Dictionary["intentDetail"]["audit"]): string {
+  const sentences = t.sentence as Record<string, ((arg: string) => string) | undefined>;
+  let patch: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(entry.patch);
+    if (typeof parsed === "object" && parsed !== null) {
+      patch = parsed as Record<string, unknown>;
+    }
+  } catch {
+    // A malformed stored patch renders as a no-parameter sentence — the
+    // entry still speaks human, never raw JSON and never swallowed.
+    patch = {};
+  }
+  switch (entry.changeSource) {
+    case "merchant_edit": {
+      const fields = Object.keys(patch)
+        .filter((field) => PATCH_FIELD_LABELS[field] !== undefined)
+        .map((field) => PATCH_FIELD_LABELS[field]!)
+        .join(", ");
+      const renderer = sentences.merchant_edit;
+      return renderer !== undefined ? renderer(fields) : entry.changeSource;
+    }
+    case "demand_enrichment":
+    case "prompt_generation":
+    case "site_intent_match":
+    case "visibility_run": {
+      const arg =
+        entry.changeSource === "prompt_generation"
+          ? String(patch.generation_model ?? "unknown")
+          : String(
+              patch.enrichment_run_id ??
+                patch.visibility_run_id ??
+                patch.site_intent_run_id ??
+                "unknown",
+            );
+      const renderer = sentences[entry.changeSource];
+      return renderer !== undefined ? renderer(arg) : entry.changeSource;
+    }
+    default: {
+      const renderer = sentences[entry.changeSource];
+      return renderer !== undefined ? renderer("") : entry.changeSource;
+    }
+  }
 }
 
 /** The empty state: the generate CTA plus live job progress — never fixture rows. */
