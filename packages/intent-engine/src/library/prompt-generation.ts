@@ -97,9 +97,16 @@ function nameRegex(name: string): RegExp {
   return new RegExp(`\\b${escaped.replace(/\s+/g, "\\s+")}\\b`, "i");
 }
 
-/** True when the text names the brand or one of the product/catalog names. */
-export function isBrandedPrompt(text: string, brandName: string, productNames: readonly string[]): boolean {
-  if (nameRegex(brandName).test(text)) {
+/** True when the text names the brand (any alias) or one of the product/catalog names. */
+export function isBrandedPrompt(
+  text: string,
+  brandName: string,
+  productNames: readonly string[],
+  brandAliases: readonly string[] = [],
+): boolean {
+  // FIX-7: the full name first, then the alias list — "a SOLIX power
+  // station" is branded even though "Anker SOLIX" never appears.
+  if (nameRegex(brandName).test(text) || brandAliases.some((alias) => nameRegex(alias).test(text))) {
     return true;
   }
   return productNames.some((name) => nameRegex(name).test(text));
@@ -268,6 +275,8 @@ export function promptSkipDecision(
 /** Everything the per-intent validators check against. */
 export interface PromptValidationContext {
   brandName: string;
+  /** FIX-7: brand aliases the branded detector also matches on. */
+  brandAliases: readonly string[];
   competitorNames: readonly string[];
   /** Product/catalog names from the intent's landing pages. */
   productNames: readonly string[];
@@ -343,14 +352,19 @@ export function validateGeneratedPromptSet(
     }
     seenKeys.add(key);
 
-    if (UNBRANDED_STAGES.includes(prompt.funnel_stage) && isBrandedPrompt(prompt.text, context.brandName, context.productNames)) {
+    if (UNBRANDED_STAGES.includes(prompt.funnel_stage) && isBrandedPrompt(prompt.text, context.brandName, context.productNames, context.brandAliases)) {
       return {
         ok: false,
         detail: `gotcha #1 violated: a ${prompt.funnel_stage} prompt names the brand or a product — top-of-funnel prompts must be unbranded: "${prompt.text}"`,
       };
     }
     if (prompt.funnel_stage === "head_to_head_comparison") {
-      if (!nameRegex(context.brandName).test(prompt.text)) {
+      // FIX-7: any alias counts — "Solix vs RivalOne…" names the brand
+      // "Solix Demo" even though the full name never appears.
+      if (
+        !nameRegex(context.brandName).test(prompt.text) &&
+        !context.brandAliases.some((alias) => nameRegex(alias).test(prompt.text))
+      ) {
         return {
           ok: false,
           detail: `head-to-head prompt does not name the brand "${context.brandName}": "${prompt.text}"`,
@@ -470,6 +484,8 @@ export interface LibraryPromptGenerationInput {
   records: readonly IntentLibraryRecordV3[];
   graph: MarketingGraph;
   brandName: string;
+  /** FIX-7: brand aliases (e.g. ["Anker SOLIX", "SOLIX", "Anker"]) the branded detector also matches. */
+  brandAliases?: readonly string[];
   /** Inventory page titles keyed by URL — product names for landing pages. */
   titlesByUrl?: ReadonlyMap<string, string>;
   retry?: Partial<RetryOptions>;
@@ -644,6 +660,7 @@ export async function runLibraryPromptGeneration(
           const raw = parseEnvelope(text, RawPromptSetSchema);
           const validated = validateGeneratedPromptSet(raw, {
             brandName: input.brandName,
+            brandAliases: input.brandAliases ?? [],
             competitorNames,
             productNames,
             evidenceUrls: record.evidence_urls,
@@ -683,7 +700,7 @@ export async function runLibraryPromptGeneration(
         prompt_id: freshStableId("prompt", `${record.intent_id} ${prompt.funnel_stage} ${ordinal}`, usedPromptIds),
         text: prompt.text,
         funnel_stage: prompt.funnel_stage,
-        branded: isBrandedPrompt(prompt.text, input.brandName, productNames),
+        branded: isBrandedPrompt(prompt.text, input.brandName, productNames, input.brandAliases ?? []),
         language: record.language,
       };
     });

@@ -112,6 +112,8 @@ export interface KbStageADeps {
 export interface KbStageAInput {
   brandId: string;
   brandName: string;
+  /** FIX-7: the resolved display name stored on the graph's brand_name. */
+  brandDisplayName?: string;
   country: string;
   language: string;
   /** Bumped per materially new map; 1 on first generation. */
@@ -233,6 +235,7 @@ export async function runKbStageA(input: KbStageAInput, deps: KbStageADeps): Pro
   const graph = buildKbMarketingGraph({
     brandId: input.brandId,
     brandName: input.brandName,
+    brandDisplayName: input.brandDisplayName,
     graphVersion: input.graphVersion,
     generatedAt: input.generatedAt,
     entityModel: entityPass.model,

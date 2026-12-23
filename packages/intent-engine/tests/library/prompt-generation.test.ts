@@ -118,6 +118,7 @@ function validSetResponse(suffix = ""): string {
 function validationContext(overrides?: Partial<PromptValidationContext>): PromptValidationContext {
   return {
     brandName: BRAND,
+    brandAliases: [],
     competitorNames: COMPETITORS,
     productNames: ["S2000 Portable Power Station"],
     evidenceUrls: EVIDENCE,
@@ -265,6 +266,45 @@ describe("head-to-head prompts name the brand AND a competitor", () => {
       validationContext({ competitorNames: [] }),
     );
     expect(accepted.ok).toBe(true);
+  });
+});
+
+describe("FIX-7 — brand aliases count as the brand", () => {
+  it("a use_case prompt containing the alias SOLIX is detected as branded (gotcha #1)", () => {
+    const aliasBranded = promptSet(JSON.parse(validSetResponse()));
+    // The full name "Solix Demo" never appears — the alias does.
+    aliasBranded.prompts[1]!.text = "A SOLIX power station for my campground fridge — what should I look at?";
+    const rejected = validateGeneratedPromptSet(
+      aliasBranded,
+      validationContext({ brandName: "Solix Demo", brandAliases: ["Solix Demo", "Solix", "Demo"] }),
+    );
+    expect(rejected).toMatchObject({ ok: false });
+    if (!rejected.ok) {
+      expect(rejected.detail).toMatch(/gotcha #1/);
+    }
+  });
+
+  it("a head-to-head prompt naming only the alias passes the brand-name rule", () => {
+    const aliasHeadToHead = promptSet(JSON.parse(validSetResponse()));
+    aliasHeadToHead.prompts[3]!.text = "Solix vs RivalOne for fridge runtime — which should I pick and why?";
+    const accepted = validateGeneratedPromptSet(
+      aliasHeadToHead,
+      validationContext({ brandName: "Solix Demo", brandAliases: ["Solix Demo", "Solix", "Demo"] }),
+    );
+    expect(accepted.ok).toBe(true);
+  });
+
+  it("a prompt naming no alias and no brand still fails the head-to-head rule", () => {
+    const unnamed = promptSet(JSON.parse(validSetResponse()));
+    unnamed.prompts[3]!.text = "RivalOne vs RivalTwo for fridge runtime — which one wins and why?";
+    const rejected = validateGeneratedPromptSet(
+      unnamed,
+      validationContext({ brandName: "Solix Demo", brandAliases: ["Solix Demo", "Solix", "Demo"] }),
+    );
+    expect(rejected).toMatchObject({ ok: false });
+    if (!rejected.ok) {
+      expect(rejected.detail).toMatch(/does not name the brand/);
+    }
   });
 });
 
