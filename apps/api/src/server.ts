@@ -45,6 +45,7 @@ import {
 import { DrizzleKeywordEnrichmentStore } from "./plugin/keyword-enrichment/store.js";
 import { createEnrichmentRun } from "./plugin/keyword-enrichment/service.js";
 import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
+import { DrizzleIntentLibraryJobStore } from "./plugin/intent-library/job-store-drizzle.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
 import { libraryPromptReader } from "./plugin/intent-library/prompt-source.js";
 import { latestIntentVoidRates } from "./plugin/intent-library/visibility-void.js";
@@ -196,6 +197,13 @@ async function livePluginDepsFromEnv(
   // FIX-3: the generation chain runs the site-intent match itself (in
   // deterministic mode), so landing_urls exist before T4/T5. The pipeline
   // is constructed below — the holder resolves it lazily.
+  // FIX-10: jobs persist in the plugin DB — a job id survives a restart —
+  // and the boot sweep fails jobs a dead process left active.
+  const jobStore = new DrizzleIntentLibraryJobStore(pluginDb);
+  const swept = await jobStore.failInterrupted(clock.isoNow());
+  if (swept.length > 0) {
+    console.log(`[intent-library] boot sweep: failed interrupted job(s) ${swept.join(", ")}`);
+  }
   const siteIntentRef: { current?: SiteIntentPipeline } = {};
   const intentLibraryPipeline = new IntentLibraryPipeline({
     mapPipeline: marketingMapPipeline,
@@ -247,6 +255,7 @@ async function livePluginDepsFromEnv(
             detail: "site-intent pipeline not constructed yet",
           })
         : siteIntentRef.current.run(shopId, "deterministic"),
+    jobs: jobStore,
   });
   // Site-intent matching (correction spec §2 diagram): the library is the
   // canonical intent source once it exists — the match runs over its

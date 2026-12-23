@@ -52,6 +52,7 @@ import {
   type IntentLibraryFailureReason,
   type IntentLibraryJobRecord,
   type IntentLibraryJobStep,
+  type IntentLibraryJobStore,
   type IntentLibraryJobWarning,
 } from "./job-store.js";
 import type { SiteIntentRunOutcome } from "../site-intent/pipeline.js";
@@ -155,9 +156,9 @@ export class IntentLibraryPipeline {
   private readonly readVisibilityIntentVoid: (shopId: string) => Promise<Map<string, number>>;
   private readonly runSiteIntentMatch: ((shopId: string) => Promise<SiteIntentRunOutcome>) | undefined;
   private readonly log: (...parts: unknown[]) => void;
-  private readonly jobs: MemoryIntentLibraryJobStore;
+  private readonly jobs: IntentLibraryJobStore;
 
-  constructor(deps: IntentLibraryPipelineDeps & { jobs?: MemoryIntentLibraryJobStore }) {
+  constructor(deps: IntentLibraryPipelineDeps & { jobs?: IntentLibraryJobStore }) {
     this.mapPipeline = deps.mapPipeline;
     this.readBrandKnowledge = deps.readBrandKnowledge;
     this.readProductInventory = deps.readProductInventory;

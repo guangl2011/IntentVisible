@@ -48,6 +48,8 @@ export type IntentLibraryFailureReason =
   | "llm_unavailable"
   | "llm_invalid_output"
   | "expansion_empty"
+  /** FIX-10: the boot sweep's verdict for a job a dead process left active. */
+  | "interrupted"
   | "internal_error";
 
 export interface IntentLibraryJobError {
@@ -86,10 +88,21 @@ export interface IntentLibraryJobRecord {
   updated_at: string;
 }
 
-export class MemoryIntentLibraryJobStore {
+/**
+ * FIX-10: the store contract the pipeline consumes — the memory
+ * realization stays the test default; the Drizzle realization
+ * (`job-store-drizzle.ts`) persists jobs so a job id survives a restart.
+ */
+export interface IntentLibraryJobStore {
+  save(job: IntentLibraryJobRecord): Promise<void>;
+  get(jobId: string): Promise<IntentLibraryJobRecord | null>;
+  latestForShop(shopId: string): Promise<IntentLibraryJobRecord | null>;
+  activeForShop(shopId: string): Promise<IntentLibraryJobRecord | null>;
+}
+
+export class MemoryIntentLibraryJobStore implements IntentLibraryJobStore {
   private readonly jobs = new Map<string, IntentLibraryJobRecord>();
   private readonly jobIdsByShop = new Map<string, string[]>();
-
   async save(job: IntentLibraryJobRecord): Promise<void> {
     this.jobs.set(job.job_id, {
       ...job,

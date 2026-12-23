@@ -82,6 +82,12 @@ export default function BuyerIntentsPage() {
   }, [binding, jobActive, jobId, reload]);
 
   const records = result?.ok ? result.data.payload.records : [];
+  // FIX-10: persona_id → display name, from the records' own `persona`
+  // field — the facet options label by name, filter by id.
+  const personaNames = useMemo(
+    () => Object.fromEntries(records.map((record) => [record.persona_id, record.persona])),
+    [records],
+  );
   const facets = useMemo(
     () =>
       result?.ok
@@ -239,7 +245,12 @@ export default function BuyerIntentsPage() {
               </p>
             ) : null}
           </div>
-          <IntentLibraryFiltersBar facets={facets} filters={filters} onChange={setFilters} />
+          <IntentLibraryFiltersBar
+            facets={facets}
+            filters={filters}
+            onChange={setFilters}
+            personaNames={personaNames}
+          />
           <BulkReviewBar
             count={selected.size}
             working={bulkWorking}

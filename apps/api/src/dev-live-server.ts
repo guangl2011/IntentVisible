@@ -39,6 +39,7 @@ import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
 import { recordedAdapter } from "./plugin/marketing-map/recorded-fixture.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
 import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
+import { DrizzleIntentLibraryJobStore } from "./plugin/intent-library/job-store-drizzle.js";
 import { libraryPromptReader } from "./plugin/intent-library/prompt-source.js";
 import { recordedLibraryAdapter, recordedDemandEnrichment } from "./plugin/intent-library/recorded-fixture.js";
 import { SiteIntentPipeline } from "./plugin/site-intent/pipeline.js";
@@ -154,6 +155,13 @@ async function main(): Promise<void> {
   // FIX-3: the generation chain runs the site-intent match itself (in
   // deterministic mode), so landing_urls exist before T4/T5. The pipeline
   // is constructed below — the holder resolves it lazily.
+  // FIX-10: jobs persist like production (and the boot sweep fails jobs a
+  // dead process left active) so the restart journey is honest.
+  const intentLibraryJobStore = new DrizzleIntentLibraryJobStore(pluginDb);
+  const swept = await intentLibraryJobStore.failInterrupted(clock.isoNow());
+  if (swept.length > 0) {
+    console.log(`[intent-library] boot sweep: failed interrupted job(s) ${swept.join(", ")}`);
+  }
   const siteIntentRef: { current?: SiteIntentPipeline } = {};
   const intentLibraryPipeline = new IntentLibraryPipeline({
     mapPipeline: marketingMapPipeline,
@@ -172,6 +180,7 @@ async function main(): Promise<void> {
             detail: "site-intent pipeline not constructed yet",
           })
         : siteIntentRef.current.run(shopId, "deterministic"),
+    jobs: intentLibraryJobStore,
   });
 
   siteIntentRef.current = new SiteIntentPipeline({

@@ -10,6 +10,7 @@ import { useT } from "../../../../../lib/plugin/i18n/locale";
 import { loadPlugin } from "../../../../../lib/plugin/load";
 import type { FunnelStage, PromptEntryPayload } from "../../../../../lib/plugin/types";
 import { BackLink } from "../../components/back-link";
+import { auditSentence } from "../../components/buyer-intents-panels";
 import { DemoBanner } from "../../components/demo-banner";
 import { usePluginPage } from "../../use-plugin-page";
 
@@ -277,11 +278,10 @@ export default function BuyerIntentDetailPage() {
             <strong className="muted">{t.intentDetail.chain.audit}</strong>
             <ul>
               {chain.audit.map((entry, index) => (
-                <li key={`${entry.createdAt}:${index}`}>
+                <li key={`${entry.createdAt}:${index}`} data-testid={`audit-entry-${entry.changeSource}`}>
                   {t.intentDetail.audit.version(entry.fromVersion, entry.fromVersion + 1)} ·{" "}
-                  {(t.intentDetail.audit as unknown as Record<string, string>)[entry.changeSource] ?? entry.changeSource} ·{" "}
+                  {auditSentence(entry, t.intentDetail.audit)} ·{" "}
                   <span className="muted">{entry.createdAt}</span>
-                  {entry.patch !== "{}" ? <span className="muted"> · {entry.patch}</span> : null}
                 </li>
               ))}
             </ul>
