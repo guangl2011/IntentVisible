@@ -1,8 +1,9 @@
 /**
  * The Intent Library pipeline (correction spec §4 T3–T5): an async job
  * running the chain T2 (Marketing Map, idempotent) → T3 (scenario-targeted
- * intent expansion) → T4 (demand enrichment + derived S/A/B priority) →
- * T5 (buyer-voice prompt generation, engine-backed).
+ * intent expansion) → site-intent match + landing_urls sync (FIX-3) →
+ * T4 (demand enrichment + derived S/A/B priority) → T5 (buyer-voice
+ * prompt generation, engine-backed).
  *
  * Versioning contract: rows are insert-only. The engine's dedup assigns
  * ids and change-only versions against the stored library view; the merge
@@ -36,6 +37,7 @@ import {
   runLibraryPromptGeneration,
   summaryOfLibraryRecord,
   type LlmAdapter,
+  type PromptRegeneratePolicy,
 } from "@intentvisible/intent-engine";
 import type { Clock } from "@intentvisible/url-extractor";
 
@@ -52,6 +54,7 @@ import {
   type IntentLibraryJobStep,
   type IntentLibraryJobWarning,
 } from "./job-store.js";
+import type { SiteIntentRunOutcome } from "../site-intent/pipeline.js";
 import {
   buildDemandBlock,
   buildPriority,
@@ -93,6 +96,14 @@ export interface IntentLibraryPipelineDeps {
    * measurement exists (an empty map), never a default value.
    */
   readVisibilityIntentVoid?: (shopId: string) => Promise<Map<string, number>>;
+  /**
+   * FIX-3: the site-intent match seam — the chain runs it after the T3
+   * merge so landing_urls exist before T4/T5. The production wiring hands
+   * the shop's SiteIntentPipeline in deterministic mode; unwired (tests,
+   * fixture compositions) means the step completes quietly and
+   * landing_urls stay as stored.
+   */
+  runSiteIntentMatch?: (shopId: string) => Promise<SiteIntentRunOutcome>;
   log?: (...parts: unknown[]) => void;
 }
 
@@ -134,6 +145,7 @@ export class IntentLibraryPipeline {
     keywords: readonly string[],
   ) => Promise<DemandEnrichmentRunOutcome>;
   private readonly readVisibilityIntentVoid: (shopId: string) => Promise<Map<string, number>>;
+  private readonly runSiteIntentMatch: ((shopId: string) => Promise<SiteIntentRunOutcome>) | undefined;
   private readonly log: (...parts: unknown[]) => void;
   private readonly jobs: MemoryIntentLibraryJobStore;
 
@@ -146,6 +158,7 @@ export class IntentLibraryPipeline {
     this.clock = deps.clock;
     this.runDemandEnrichment = deps.runDemandEnrichment;
     this.readVisibilityIntentVoid = deps.readVisibilityIntentVoid ?? (async () => new Map());
+    this.runSiteIntentMatch = deps.runSiteIntentMatch;
     this.log = deps.log ?? (() => {});
     this.jobs = deps.jobs ?? new MemoryIntentLibraryJobStore();
   }
@@ -154,8 +167,13 @@ export class IntentLibraryPipeline {
    * Creates the job in `queued` state and hands the chain to the queue —
    * returns immediately, like the brand-knowledge generate. One active
    * job per shop: a second start while one runs is a typed conflict.
+   * FIX-3: the caller may loosen the prompt skip policy with
+   * `regeneratePrompts` — default "missing".
    */
-  async start(shopId: string): Promise<IntentLibraryStartOutcome> {
+  async start(
+    shopId: string,
+    options?: { regeneratePrompts?: PromptRegeneratePolicy },
+  ): Promise<IntentLibraryStartOutcome> {
     const active = await this.jobs.activeForShop(shopId);
     if (active !== null) {
       return {
@@ -172,11 +190,13 @@ export class IntentLibraryPipeline {
       steps: [
         { step: "marketing_map", status: "planned" },
         { step: "intent_expansion", status: "planned" },
+        { step: "site_intent_match", status: "planned" },
         { step: "demand_enrichment", status: "planned" },
         { step: "prompt_generation", status: "planned" },
       ],
       records_written: 0,
       warnings: [],
+      regenerate_prompts: options?.regeneratePrompts ?? "missing",
       error: null,
       created_at: now,
       updated_at: now,
@@ -460,17 +480,74 @@ export class IntentLibraryPipeline {
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
 
+    // --- Site-intent match + landing_urls sync (FIX-3): the intent↔page
+    // match runs over the freshly merged library records so landing_urls
+    // exist BEFORE T4/T5 — T5's product-name grounding and gotcha #1 need
+    // them, and an unmeasured-gap draft must not keep a stale URL set.
+    const siteMatchWarnings = await this.runSiteIntentMatchStep(job, shopId);
+    job.updated_at = this.clock.isoNow();
+    await this.jobs.save(job);
+
     // --- T4: demand enrichment + S/A/B priority (warnings degrade, never fail) ---
     const warnings = await this.runDemandEnrichmentStep(job, shopId, map.map);
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
 
     // --- T5: buyer-voice prompt generation into the library records ---
-    const promptGenOk = await this.runPromptGenerationStep(job, shopId, map.map, inventoryPages, brandName);
+    const promptGen = await this.runPromptGenerationStep(job, shopId, map.map, inventoryPages, brandName);
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
 
-    return promptGenOk ? { ok: true, warnings } : { ok: false };
+    return promptGen.ok
+      ? { ok: true, warnings: [...siteMatchWarnings, ...warnings, ...promptGen.warnings] }
+      : { ok: false };
+  }
+
+  /**
+   * FIX-3 chain step: the site-intent match over the current library
+   * records, with the matched URLs synced straight onto the records
+   * before T4/T5 run. A typed failure (no map, no inventory, an
+   * llm_assisted outage) degrades the chain, never fails it —
+   * landing_urls stay as stored (empty for fresh drafts, the honest
+   * "no landing page covers this intent yet" state) and the warning
+   * says so. Returns the job warnings this step raised.
+   */
+  private async runSiteIntentMatchStep(
+    job: IntentLibraryJobRecord,
+    shopId: string,
+  ): Promise<IntentLibraryJobWarning[]> {
+    const step = job.steps.find((entry) => entry.step === "site_intent_match");
+    if (this.runSiteIntentMatch === undefined) {
+      if (step !== undefined) {
+        step.status = "complete";
+        step.detail = "site-intent match not wired — landing_urls stay as stored";
+      }
+      return [];
+    }
+    const outcome = await this.runSiteIntentMatch(shopId);
+    if (!outcome.ok) {
+      if (step !== undefined) {
+        step.status = "warning";
+        step.detail = `site-intent match skipped — ${outcome.reason}: ${outcome.detail}; landing_urls stay as stored`;
+      }
+      return [
+        {
+          step: "site_intent_match",
+          reason: outcome.reason,
+          detail: outcome.detail,
+        },
+      ];
+    }
+    // The write-back is the step's own job — not delegated to the
+    // SiteIntentPipeline's afterRun hook, which the production wiring
+    // also keeps; the sync is idempotent (unchanged URLs write nothing),
+    // so the double call is a no-op.
+    const written = await this.syncLandingUrls(shopId, outcome.run);
+    if (step !== undefined) {
+      step.status = "complete";
+      step.detail = `match run v${outcome.run.version} — ${outcome.run.intents.length} intent match(es), ${written} landing_urls version(s) written`;
+    }
+    return [];
   }
 
   /**
@@ -579,9 +656,15 @@ export class IntentLibraryPipeline {
    * evidence-grounded required_proof — gotcha #1 (unbranded
    * discovery/use-case), named head-to-head competitors, first-person
    * voice and shop-wide text dedup are enforced by the engine pass.
-   * Every updated record becomes a new version with the change source
-   * `prompt_generation`; a typed LLM/validation failure fails the step and
-   * the job loudly — silent prompt sets are exactly what T5 removes.
+   *
+   * FIX-3: retired records are filtered out before the pass (frozen
+   * history pays for no LLM calls and gets no new prompts); the job's
+   * regenerate_prompts policy steers which live records regenerate; each
+   * successful record is persisted the moment it completes; and an
+   * intent whose set exhausts its retries keeps its previous prompts —
+   * its prompt_generation_error rides on the step (status "warning")
+   * and the job's warnings, naming the intent. The step (and the job)
+   * fails only when ZERO attempted intents succeeded.
    */
   private async runPromptGenerationStep(
     job: IntentLibraryJobRecord,
@@ -589,9 +672,13 @@ export class IntentLibraryPipeline {
     graph: MarketingGraph,
     inventoryPages: { url: string; title: string | null }[],
     brandName: string,
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; warnings: IntentLibraryJobWarning[] }> {
     const step = job.steps.find((entry) => entry.step === "prompt_generation");
-    const records = await this.store.currentRecords(shopId);
+    const records = (await this.store.currentRecords(shopId)).filter(
+      // Retired records are frozen history — the buyer-voice pass never
+      // sees them, let alone rewrites their prompts (FIX-2, FIX-3).
+      (record) => record.review_status !== "retired",
+    );
     const titlesByUrl = new Map(
       inventoryPages.flatMap((page) => (page.title === null ? [] : [[page.url, page.title] as const])),
     );
@@ -602,34 +689,52 @@ export class IntentLibraryPipeline {
         brandName,
         titlesByUrl,
         generatedAt: this.clock.isoNow(),
+        regenerate: job.regenerate_prompts,
+        // FIX-3: save-as-you-go — an intent's later failure never
+        // discards an earlier intent's written prompts.
+        onRecord: async (record) => {
+          await this.store.saveVersion(shopId, record, {
+            fromVersion: record.intent_version - 1,
+            changeSource: "prompt_generation",
+            patch: JSON.stringify({ generation_model: record.generation_model ?? "unknown" }),
+            createdAt: this.clock.isoNow(),
+          });
+        },
       },
       { adapter: this.adapter, clock: this.clock, log: this.log },
     );
     if (!outcome.ok) {
       this.failStep(job, "prompt_generation", outcome.reason, outcome.detail);
       await this.jobs.save(job);
-      return false;
+      return { ok: false, warnings: [] };
     }
-    let written = 0;
-    for (const record of outcome.records) {
-      // Retired records are frozen history — the buyer-voice pass never
-      // rewrites their prompts (FIX-2).
-      if (record.review_status === "retired") {
-        continue;
-      }
-      await this.store.saveVersion(shopId, record, {
-        fromVersion: record.intent_version - 1,
-        changeSource: "prompt_generation",
-        patch: JSON.stringify({ generation_model: outcome.model }),
-        createdAt: this.clock.isoNow(),
-      });
-      written += 1;
-    }
+    const failures = outcome.report.failures;
     if (step !== undefined) {
-      step.status = "complete";
-      step.detail = `buyer-voice prompts by ${outcome.model} — ${written} version(s) written, ${outcome.report.merchant_edited_skipped} merchant-edited record(s) untouched`;
+      step.status = failures.length > 0 ? "warning" : "complete";
+      step.detail = [
+        `buyer-voice prompts by ${outcome.model} — ${outcome.report.prompted_count} version(s) written, ${outcome.report.merchant_edited_skipped} merchant-edited record(s) untouched`,
+        outcome.report.approved_skipped > 0 ? `${outcome.report.approved_skipped} approved record(s) kept` : null,
+        outcome.report.unchanged_skipped > 0 ? `${outcome.report.unchanged_skipped} unchanged record(s) skipped` : null,
+        ...failures.map(
+          (failure) =>
+            `prompt_generation_error: ${JSON.stringify({
+              intent_id: failure.intent_id,
+              reason: failure.reason,
+              detail: failure.detail,
+            })}`,
+        ),
+      ]
+        .filter((part): part is string => part !== null)
+        .join("; ");
     }
-    return true;
+    return {
+      ok: true,
+      warnings: failures.map((failure) => ({
+        step: "prompt_generation" as const,
+        reason: "prompt_generation_error",
+        detail: `intent ${failure.intent_id} ("${failure.intent_name}"): ${failure.reason}: ${failure.detail}`,
+      })),
+    };
   }
 
   /**
@@ -799,6 +904,10 @@ export function mergeRegenerationDraft(
     intent_id: stored.intent_id,
     intent_version: stored.intent_version + 1,
     prompts: stored.prompts,
+    // The digest belongs to the prompts' generation inputs — it rides
+    // with them (FIX-3): a draft that reuses the stored prompts must not
+    // make the next T5 pass think the inputs changed.
+    prompts_input_digest: stored.prompts_input_digest,
     recommended_content: {
       ...draft.recommended_content,
       required_proof: stored.recommended_content.required_proof,

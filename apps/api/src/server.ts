@@ -186,6 +186,10 @@ async function livePluginDepsFromEnv(
   const tregClient =
     process.env.TREG_TOKEN === undefined ? null : new TregDataForSeoClient(process.env.TREG_TOKEN);
   const intentLibraryStore = new DrizzleIntentLibraryStore(pluginDb);
+  // FIX-3: the generation chain runs the site-intent match itself (in
+  // deterministic mode), so landing_urls exist before T4/T5. The pipeline
+  // is constructed below — the holder resolves it lazily.
+  const siteIntentRef: { current?: SiteIntentPipeline } = {};
   const intentLibraryPipeline = new IntentLibraryPipeline({
     mapPipeline: marketingMapPipeline,
     readBrandKnowledge: (shopId) => brandKnowledgePipeline.readContent(shopId),
@@ -228,12 +232,20 @@ async function livePluginDepsFromEnv(
         },
         shopId,
       ),
+    runSiteIntentMatch: (shopId) =>
+      siteIntentRef.current === undefined
+        ? Promise.resolve({
+            ok: false as const,
+            reason: "map_missing" as const,
+            detail: "site-intent pipeline not constructed yet",
+          })
+        : siteIntentRef.current.run(shopId, "deterministic"),
   });
   // Site-intent matching (correction spec §2 diagram): the library is the
   // canonical intent source once it exists — the match runs over its
   // records, and each regenerated run writes the matched urls back into
   // the records' landing_urls (the coverage data the products page reads).
-  const siteIntentPipeline = new SiteIntentPipeline({
+  siteIntentRef.current = new SiteIntentPipeline({
     store: new DrizzleSiteIntentStore(pluginDb),
     readMarketingMap: (shopId) => mapStore.current(shopId),
     readInventory: (shopId) => inventoryStore.latest(shopId),
@@ -269,7 +281,7 @@ async function livePluginDepsFromEnv(
     },
     siteIntent: {
       shops,
-      pipeline: siteIntentPipeline,
+      pipeline: siteIntentRef.current,
       dataMode: "provider_measured",
     },
   };
