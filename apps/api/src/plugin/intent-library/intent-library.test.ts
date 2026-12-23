@@ -18,7 +18,7 @@ import { migratePluginDb, openPluginDb } from "@intentvisible/plugin-schema";
 import type { PluginDb } from "@intentvisible/plugin-schema";
 import { IntentLibraryRecordV3Schema, type IntentLibraryRecordV3 } from "@intentvisible/core-schema";
 
-import { MarketingMapPipeline, type MarketingMapPipelineDeps } from "../marketing-map/pipeline.js";
+import { MarketingMapPipeline, type BrandKnowledgeReader, type MarketingMapPipelineDeps } from "../marketing-map/pipeline.js";
 import type { MarketingMapEntry, MarketingMapStore } from "../marketing-map/store.js";
 import {
   RECORDED_ABOUT_URL,
@@ -42,6 +42,7 @@ import {
   recordedDemandEnrichment,
   recordedLibraryAdapter,
 } from "./recorded-fixture.js";
+import { LlmError, type LlmAdapter } from "@intentvisible/intent-engine";
 
 const SHOP = RECORDED_SHOP;
 const MODEL = RECORDED_MODEL;
@@ -85,6 +86,11 @@ interface TestHarness {
 function makeHarness(
   overrides?: {
     blockedMapPipeline?: MarketingMapPipeline;
+    /** Overrides the brand-knowledge reader for both the map pipeline and
+     * the library chain — null simulates a shop with no KB. */
+    readBrandKnowledge?: BrandKnowledgeReader;
+    /** Overrides the LLM adapter — for scripted step-level failures. */
+    adapter?: LlmAdapter;
     /** Scripted T4 enrichment call — defaults to a typed treg failure so
      * T3-focused tests keep their generated records untouched. */
     runDemandEnrichment?: IntentLibraryPipelineDeps["runDemandEnrichment"];
@@ -94,19 +100,20 @@ function makeHarness(
   const db = migratedDb();
   const store = new DrizzleIntentLibraryStore(db);
   const mapStore = new MemoryMapStore();
-  const adapter = recordedLibraryAdapter();
+  const readBrandKnowledge = overrides?.readBrandKnowledge ?? (async () => KB);
+  const adapter = overrides?.adapter ?? recordedLibraryAdapter();
   const mapPipeline =
     overrides?.blockedMapPipeline ??
     new MarketingMapPipeline({
       mapStore,
-      readBrandKnowledge: async () => KB,
+      readBrandKnowledge,
       readProductInventory: async () => INVENTORY,
       adapter,
       clock: fixedClock,
     } satisfies MarketingMapPipelineDeps);
   const pipeline = new IntentLibraryPipeline({
     mapPipeline,
-    readBrandKnowledge: async () => KB,
+    readBrandKnowledge,
     readProductInventory: async () => INVENTORY,
     store,
     adapter,
@@ -808,5 +815,138 @@ describe("Correction-spec §4 T7 — the v3 export endpoint", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ count: 0, records: [], brand_id: null });
+  });
+});
+
+describe("FIX-1 — failed generation jobs report failed, never complete", () => {
+  const plannedStepNames = ["intent_expansion", "demand_enrichment", "prompt_generation"] as const;
+
+  it("KB missing → failed with kb_missing and later steps planned", async () => {
+    const { pipeline } = makeHarness({ readBrandKnowledge: async () => null });
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const job = await settled(pipeline, start.job.job_id);
+    // The old bug: this job ended {status:"complete", error:{reason:"kb_missing"}}.
+    expect(job.status).toBe("failed");
+    expect(job.error).toMatchObject({ reason: "kb_missing" });
+    expect(job.steps.find((step) => step.step === "marketing_map")).toMatchObject({ status: "failed" });
+    for (const name of plannedStepNames) {
+      expect(job.steps.find((step) => step.step === name)).toMatchObject({ status: "planned" });
+    }
+    // No records were written by the failed chain.
+    expect(job.records_written).toBe(0);
+    expect((await pipeline.current(SHOP)).length).toBe(0);
+  });
+
+  it("map llm_unavailable / llm_invalid_output / evidence_insufficient land as failed with the mapped reason", async () => {
+    for (const [reason, mapped] of [
+      ["llm_unavailable", "map_llm_unavailable"],
+      ["llm_invalid_output", "map_llm_invalid_output"],
+      ["evidence_insufficient", "map_evidence_insufficient"],
+    ] as const) {
+      const { pipeline } = makeHarness({
+        blockedMapPipeline: {
+          generate: async () => ({ ok: false, reason, detail: `recorded ${reason} outage` }),
+        } as unknown as MarketingMapPipeline,
+      });
+      const start = await pipeline.start(SHOP);
+      expect(start.ok).toBe(true);
+      if (!start.ok) return;
+
+      const job = await settled(pipeline, start.job.job_id);
+      expect(job.status).toBe("failed");
+      expect(job.error).toMatchObject({ reason: mapped, detail: `recorded ${reason} outage` });
+      expect(job.steps.find((step) => step.step === "marketing_map")).toMatchObject({
+        status: "failed",
+        detail: `recorded ${reason} outage`,
+      });
+      for (const name of plannedStepNames) {
+        expect(job.steps.find((step) => step.step === name)).toMatchObject({ status: "planned" });
+      }
+    }
+  });
+
+  it("an expansion LLM failure fails the job at intent_expansion", async () => {
+    const recorded = recordedLibraryAdapter();
+    const { pipeline } = makeHarness({
+      adapter: {
+        complete: async (request) => {
+          if (request.system.includes("expanding a usage scenario")) {
+            // Non-retryable — Stage A wraps it into llm_unavailable.
+            throw new LlmError("unreachable", "recorded expansion outage", false);
+          }
+          return recorded.complete(request);
+        },
+      },
+    });
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const job = await settled(pipeline, start.job.job_id);
+    expect(job.status).toBe("failed");
+    expect(job.error).toMatchObject({ reason: "llm_unavailable", detail: "recorded expansion outage" });
+    expect(job.steps.find((step) => step.step === "marketing_map")).toMatchObject({ status: "complete" });
+    expect(job.steps.find((step) => step.step === "intent_expansion")).toMatchObject({ status: "failed" });
+  });
+
+  it("a prompt-generation failure fails the job at prompt_generation", async () => {
+    const recorded = recordedLibraryAdapter();
+    const { pipeline } = makeHarness({
+      adapter: {
+        complete: async (request) => {
+          if (request.system.includes("buyer-voice prompt writer")) {
+            throw new LlmError("unreachable", "recorded prompt outage", false);
+          }
+          return recorded.complete(request);
+        },
+      },
+    });
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const job = await settled(pipeline, start.job.job_id);
+    expect(job.status).toBe("failed");
+    expect(job.error).toMatchObject({ reason: "llm_unavailable" });
+    expect(job.error?.detail ?? "").toContain("recorded prompt outage");
+    expect(job.steps.find((step) => step.step === "prompt_generation")).toMatchObject({ status: "failed" });
+    // The steps before T5 stayed complete.
+    expect(job.steps.find((step) => step.step === "marketing_map")).toMatchObject({ status: "complete" });
+    expect(job.steps.find((step) => step.step === "intent_expansion")).toMatchObject({ status: "complete" });
+  });
+
+  it("a treg failure completes the job with one demand_enrichment warning", async () => {
+    const { pipeline } = makeHarness();
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const job = await settled(pipeline, start.job.job_id);
+    expect(job.status).toBe("complete");
+    expect(job.error).toBeNull();
+    expect(job.warnings).toEqual([
+      { step: "demand_enrichment", reason: "treg_unavailable", detail: "not wired in this test" },
+    ]);
+  });
+
+  it("the happy path stays complete with no warnings and no stale T5 detail", async () => {
+    const { pipeline } = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const job = await settled(pipeline, start.job.job_id);
+    expect(job.status).toBe("complete");
+    expect(job.error).toBeNull();
+    expect(job.warnings).toEqual([]);
+    const promptStep = job.steps.find((step) => step.step === "prompt_generation");
+    expect(promptStep).toMatchObject({ status: "complete" });
+    // The removed stale detail never reappears in any step.
+    for (const step of job.steps) {
+      expect(step.detail ?? "").not.toContain("not implemented yet");
+    }
   });
 });

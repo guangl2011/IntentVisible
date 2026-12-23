@@ -45,6 +45,7 @@ import {
   type IntentLibraryFailureReason,
   type IntentLibraryJobRecord,
   type IntentLibraryJobStep,
+  type IntentLibraryJobWarning,
 } from "./job-store.js";
 import {
   buildDemandBlock,
@@ -93,6 +94,16 @@ export interface IntentLibraryPipelineDeps {
 export type IntentLibraryStartOutcome =
   | { ok: true; job: IntentLibraryJobRecord }
   | { ok: false; reason: "generation_in_progress"; detail: string };
+
+/**
+ * The chain's verdict: `{ ok: false }` means failStep already recorded the
+ * failing step and the typed error — the final status is "failed", never
+ * overwritten back to "complete". `{ ok: true }` carries the degraded
+ * steps' warnings onto the completed job.
+ */
+type IntentLibraryChainOutcome =
+  | { ok: true; warnings: IntentLibraryJobWarning[] }
+  | { ok: false };
 
 export type IntentLibraryPatchBody = {
   intent_name?: string;
@@ -157,13 +168,10 @@ export class IntentLibraryPipeline {
         { step: "marketing_map", status: "planned" },
         { step: "intent_expansion", status: "planned" },
         { step: "demand_enrichment", status: "planned" },
-        {
-          step: "prompt_generation",
-          status: "planned",
-          detail: "planned (spec T5) — not implemented yet; the chain stops after implemented steps",
-        },
+        { step: "prompt_generation", status: "planned" },
       ],
       records_written: 0,
+      warnings: [],
       error: null,
       created_at: now,
       updated_at: now,
@@ -329,8 +337,14 @@ export class IntentLibraryPipeline {
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
     try {
-      await this.runChain(job);
-      job.status = "complete";
+      const outcome = await this.runChain(job);
+      // The typed outcome owns the final status: a chain that reports a
+      // failure stays failed exactly as failStep recorded it — the old
+      // bug was this line unconditionally completing the job.
+      job.status = outcome.ok ? "complete" : "failed";
+      if (outcome.ok) {
+        job.warnings = outcome.warnings;
+      }
       job.updated_at = this.clock.isoNow();
       await this.jobs.save(job);
     } catch (error) {
@@ -358,7 +372,7 @@ export class IntentLibraryPipeline {
     job.updated_at = this.clock.isoNow();
   }
 
-  private async runChain(job: IntentLibraryJobRecord): Promise<void> {
+  private async runChain(job: IntentLibraryJobRecord): Promise<IntentLibraryChainOutcome> {
     const shopId = job.shop_id;
 
     // --- T2: the Marketing Map (idempotent; unchanged inputs return stored) ---
@@ -374,7 +388,7 @@ export class IntentLibraryPipeline {
               : "map_llm_invalid_output";
       this.failStep(job, "marketing_map", reason, map.detail);
       await this.jobs.save(job);
-      return;
+      return { ok: false };
     }
     const mapStep = job.steps.find((entry) => entry.step === "marketing_map");
     if (mapStep !== undefined) {
@@ -389,7 +403,7 @@ export class IntentLibraryPipeline {
     if (kb === null) {
       this.failStep(job, "intent_expansion", "kb_missing", "no brand knowledge base for this shop");
       await this.jobs.save(job);
-      return;
+      return { ok: false };
     }
     const inventory = await this.readProductInventory(shopId);
     const inventoryPages = (inventory?.pages ?? []).map((page) => ({
@@ -424,7 +438,7 @@ export class IntentLibraryPipeline {
     if (!outcome.ok) {
       this.failStep(job, "intent_expansion", outcome.reason, outcome.detail);
       await this.jobs.save(job);
-      return;
+      return { ok: false };
     }
 
     const written = await this.mergeRecords(job, shopId, existingRecords, outcome.records);
@@ -437,15 +451,17 @@ export class IntentLibraryPipeline {
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
 
-    // --- T4: demand enrichment + S/A/B priority ---
-    await this.runDemandEnrichmentStep(job, shopId, map.map);
+    // --- T4: demand enrichment + S/A/B priority (warnings degrade, never fail) ---
+    const warnings = await this.runDemandEnrichmentStep(job, shopId, map.map);
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
 
     // --- T5: buyer-voice prompt generation into the library records ---
-    await this.runPromptGenerationStep(job, shopId, map.map, inventoryPages, brandName);
+    const promptGenOk = await this.runPromptGenerationStep(job, shopId, map.map, inventoryPages, brandName);
     job.updated_at = this.clock.isoNow();
     await this.jobs.save(job);
+
+    return promptGenOk ? { ok: true, warnings } : { ok: false };
   }
 
   /**
@@ -461,7 +477,7 @@ export class IntentLibraryPipeline {
     job: IntentLibraryJobRecord,
     shopId: string,
     graph: MarketingGraph,
-  ): Promise<void> {
+  ): Promise<IntentLibraryJobWarning[]> {
     const step = job.steps.find((entry) => entry.step === "demand_enrichment");
     const records = await this.store.currentRecords(shopId);
     const keywords = collectEnrichmentKeywords(
@@ -473,7 +489,7 @@ export class IntentLibraryPipeline {
         step.status = "complete";
         step.detail = "no demand keywords or fingerprint phrases to enrich — records stay not_requested";
       }
-      return;
+      return [];
     }
 
     const run = await this.runDemandEnrichment(shopId, keywords);
@@ -482,7 +498,9 @@ export class IntentLibraryPipeline {
         step.status = "warning";
         step.detail = `demand enrichment skipped — ${run.reason}: ${run.detail}; records stay not_requested`;
       }
-      return;
+      // The typed failure degrades the job, never fails it — but it is
+      // surfaced on the record so the skipped enrichment is visible.
+      return [{ step: "demand_enrichment", reason: run.reason, detail: run.detail }];
     }
 
     const byKeyword = new Map(run.keywords.map((keyword) => [keyword.keyword, keyword]));
@@ -539,6 +557,7 @@ export class IntentLibraryPipeline {
       step.status = "complete";
       step.detail = `enrichment run ${run.runId} v${run.runVersion} — ${keywords.length} keyword(s) submitted, ${measured} measured / ${noData} no_data, ${scored} scored, ${written} version(s) written`;
     }
+    return [];
   }
 
   /**
@@ -557,7 +576,7 @@ export class IntentLibraryPipeline {
     graph: MarketingGraph,
     inventoryPages: { url: string; title: string | null }[],
     brandName: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const step = job.steps.find((entry) => entry.step === "prompt_generation");
     const records = await this.store.currentRecords(shopId);
     const titlesByUrl = new Map(
@@ -576,7 +595,7 @@ export class IntentLibraryPipeline {
     if (!outcome.ok) {
       this.failStep(job, "prompt_generation", outcome.reason, outcome.detail);
       await this.jobs.save(job);
-      return;
+      return false;
     }
     let written = 0;
     for (const record of outcome.records) {
@@ -592,6 +611,7 @@ export class IntentLibraryPipeline {
       step.status = "complete";
       step.detail = `buyer-voice prompts by ${outcome.model} — ${written} version(s) written, ${outcome.report.merchant_edited_skipped} merchant-edited record(s) untouched`;
     }
+    return true;
   }
 
   /**
