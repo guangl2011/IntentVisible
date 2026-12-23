@@ -520,6 +520,10 @@ export class IntentLibraryPipeline {
     let scored = 0;
     let written = 0;
     for (const record of records) {
+      // Retired records are frozen history — no enrichment write revives them (FIX-2).
+      if (record.review_status === "retired") {
+        continue;
+      }
       const measurement = selectIntentDemand(record.demand.keywords, byKeyword);
       if (measurement.status === "measured") {
         measured += 1;
@@ -608,6 +612,11 @@ export class IntentLibraryPipeline {
     }
     let written = 0;
     for (const record of outcome.records) {
+      // Retired records are frozen history — the buyer-voice pass never
+      // rewrites their prompts (FIX-2).
+      if (record.review_status === "retired") {
+        continue;
+      }
       await this.store.saveVersion(shopId, record, {
         fromVersion: record.intent_version - 1,
         changeSource: "prompt_generation",
@@ -772,7 +781,8 @@ function sameDemandKeywords(a: readonly string[], b: readonly string[]): boolean
  *   - landing_urls are the site-intent match's;
  *   - demand, priority and the visibility measurement survive — except a
  *     changed demand.keywords set, which orphans the old measurement and
- *     resets demand to `not_requested` for T4 to re-measure.
+ *     resets demand + priority to the draft's unmeasured state for T4 to
+ *     re-measure.
  *
  * Everything else (names, anchors, evidence, fit, confidence, angle,
  * recommended_cta) comes from the draft — T3 owns it.
@@ -794,19 +804,13 @@ export function mergeRegenerationDraft(
       required_proof: stored.recommended_content.required_proof,
     },
     landing_urls: stored.landing_urls,
-    demand: keywordsChanged
-      ? {
-          keywords: [...draft.demand.keywords],
-          monthly_search_volume: null,
-          cpc: null,
-          competition: null,
-          status: "not_requested",
-          source: null,
-          enrichment_run_id: null,
-          enrichment_version: null,
-        }
-      : stored.demand,
-    priority: stored.priority,
+    // A changed keywords set orphans the old measurement — demand and the
+    // derived priority reset to the draft's honest unmeasured state for
+    // the new set, and T4 re-measures both in the same job. Carrying the
+    // old priority would break the schema's own invariant
+    // (volume_tier requires demand.status "measured").
+    demand: keywordsChanged ? draft.demand : stored.demand,
+    priority: keywordsChanged ? draft.priority : stored.priority,
     measurement_status: stored.measurement_status,
     measurement_source: stored.measurement_source,
     measurement_provenance: stored.measurement_provenance,
