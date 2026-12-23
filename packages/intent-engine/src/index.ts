@@ -305,3 +305,9 @@ export {
   type RawPrompt,
   type RawPromptSet,
 } from "./library/prompt-generation.js";
+export {
+  /** The FIX-5 shop-wide near-duplicate bar and its tokenizer/similarity. */
+  PROMPT_SIMILARITY_THRESHOLD,
+  promptTokens,
+  tokenJaccardSimilarity,
+} from "./library/prompt-similarity.js";

@@ -123,6 +123,7 @@ function validationContext(overrides?: Partial<PromptValidationContext>): Prompt
     evidenceUrls: EVIDENCE,
     language: "en",
     existingPromptKeys: new Set(),
+    similarPromptStages: [],
     ...overrides,
   };
 }
@@ -341,6 +342,78 @@ describe("shop-wide prompt dedup by normalized text", () => {
     expect(outcome.report.failures[0]).toMatchObject({ intent_id: "int_second", reason: "llm_invalid_output" });
     expect(saved.map((record) => record.intent_id)).toEqual([first.intent_id]);
     expect(outcome.records.map((record) => record.intent_id)).toEqual([first.intent_id]);
+  });
+});
+
+describe("FIX-5 — the shop-wide near-duplicate bar (token-Jaccard ≥ 0.9 fails into retry)", () => {
+  it("rejects a near-duplicate across intents of the same stage", () => {
+    const set = promptSet(JSON.parse(validSetResponse()));
+    const context = validationContext({
+      similarPromptStages: [
+        {
+          funnel_stage: "use_case_scenario",
+          text: "How do I keep my camping fridge cold for two nights without hookups?",
+        },
+      ],
+    });
+    // The generated text is not an exact-text duplicate — it only appends a
+    // token (13 shared of 14 unioned = 0.93 ≥ 0.9).
+    set.prompts[1]!.text = "How do I keep my camping fridge cold for two nights without hookups anyway?";
+    expect(normalizePromptText(set.prompts[1]!.text)).not.toBe(
+      normalizePromptText(context.similarPromptStages[0]!.text),
+    );
+    const rejected = validateGeneratedPromptSet(set, context);
+    expect(rejected).toMatchObject({ ok: false });
+    if (!rejected.ok) {
+      expect(rejected.detail).toMatch(/near-duplicate prompt across intents/);
+    }
+  });
+
+  it("ignores prompts of a different stage", () => {
+    const set = promptSet(JSON.parse(validSetResponse()));
+    const context = validationContext({
+      similarPromptStages: [
+        { funnel_stage: "head_to_head_comparison", text: "How do I keep my camping fridge cold for two nights without hookups?" },
+      ],
+    });
+    expect(validateGeneratedPromptSet(set, context).ok).toBe(true);
+  });
+
+  it("rejects a near-duplicate between two prompts inside one intent's set", () => {
+    const set = promptSet(JSON.parse(validSetResponse()));
+    // "…what are my options?" vs "…what are my options anyway?" — different
+    // exact keys, 13 shared tokens of a 14-token union.
+    set.prompts[1]!.text = "I need quiet power at a campground all day — what are my options anyway?";
+    const rejected = validateGeneratedPromptSet(set, validationContext());
+    expect(rejected).toMatchObject({ ok: false });
+    if (!rejected.ok) {
+      expect(rejected.detail).toMatch(/near-duplicate prompt within the intent's set/);
+    }
+  });
+
+  it("a near-duplicate first attempt retries into a distinct stored set", async () => {
+    const nearDuplicate = JSON.parse(validSetResponse());
+    // The model's first attempt paraphrases the set's second use-case prompt.
+    nearDuplicate.prompts[1].text =
+      "I need quiet power at a campground all day — what are my options anyway?";
+    const adapter = new ScriptedAdapter([JSON.stringify(nearDuplicate), validSetResponse()]);
+    const outcome = await runLibraryPromptGeneration(
+      {
+        records: [testRecord()],
+        graph: testGraph(),
+        brandName: BRAND,
+        titlesByUrl: titlesByUrl(),
+        generatedAt: "2026-12-01T00:00:00.000Z",
+      },
+      { adapter, clock: new FakeClock() },
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    // The retry's distinct prompt is what got stored — the near-duplicate
+    // never reaches a record.
+    const stored = outcome.records[0]!.prompts.map((prompt) => prompt.text);
+    expect(stored).toContain("I need quiet power at a campground all day — what are my options?");
+    expect(stored).not.toContain("I need quiet power at a campground all day — what are my options anyway?");
   });
 });
 

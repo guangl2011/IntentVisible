@@ -45,7 +45,7 @@ import {
   recordedDemandEnrichment,
   recordedLibraryAdapter,
 } from "./recorded-fixture.js";
-import { LlmError, type LlmAdapter } from "@intentvisible/intent-engine";
+import { LlmError, tokenJaccardSimilarity, type LlmAdapter } from "@intentvisible/intent-engine";
 import {
   VisibilityPromptsPipeline,
   VisibilityRunPipeline,
@@ -1937,5 +1937,56 @@ describe("FIX-4 — the visibility write-back and the deterministic re-score", (
     // all-engines monitoring run — comfortably past the 5s default.
     30_000,
   );
+});
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FIX-5 — the generation-time near-duplicate bar: over the recorded Solix
+// chain, no two same-stage prompts may reach token-Jaccard similarity ≥ 0.9
+// (correction spec §4 T5 acceptance).
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("FIX-5 — the recorded Solix run's same-stage pairwise similarity stays under 0.9", () => {
+  it("max same-stage pairwise similarity < 0.9 (correction spec §4 T5 acceptance)", async () => {
+    const { pipeline } = await makeHarness();
+    const start = await pipeline.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    await settled(pipeline, start.job.job_id);
+
+    const records = await pipeline.current(SHOP);
+    expect(records.length).toBeGreaterThan(0);
+    // The pairwise sweep is only meaningful over full 5-prompt sets — the
+    // composition the T5 pass writes.
+    for (const record of records) {
+      expect(record.prompts).toHaveLength(5);
+    }
+
+    let maxSimilarity = 0;
+    let maxPair: [string, string] | null = null;
+    for (const stage of [
+      "category_discovery",
+      "use_case_scenario",
+      "head_to_head_comparison",
+      "trust_support_purchase_validation",
+    ] as const) {
+      const stagePrompts = records.flatMap((record) =>
+        record.prompts.filter((prompt) => prompt.funnel_stage === stage),
+      );
+      for (let i = 0; i < stagePrompts.length; i += 1) {
+        for (let j = i + 1; j < stagePrompts.length; j += 1) {
+          const similarity = tokenJaccardSimilarity(stagePrompts[i]!.text, stagePrompts[j]!.text);
+          if (similarity > maxSimilarity) {
+            maxSimilarity = similarity;
+            maxPair = [stagePrompts[i]!.text, stagePrompts[j]!.text];
+          }
+        }
+      }
+    }
+    expect(
+      maxSimilarity,
+      `max same-stage pairwise similarity ${maxSimilarity.toFixed(3)} ≥ 0.9 between "${maxPair?.[0]}" and "${maxPair?.[1]}"`,
+    ).toBeLessThan(0.9);
+  });
 });
 
