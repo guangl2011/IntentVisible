@@ -121,6 +121,10 @@ export type IntentLibraryRecordV3 = {
    */
   merchant_edited: boolean;
   /**
+   * FIX-2: a regeneration stopped producing this intent, but it is merchant-edited so it is never auto-retired — the flag surfaces it for the merchant's own retire/approve decision. Absent (false) on every other record; reset when a regeneration produces it again.
+   */
+  stale?: boolean;
+  /**
    * When the record was generated; required for llm_with_page_evidence.
    */
   generated_at?: string;

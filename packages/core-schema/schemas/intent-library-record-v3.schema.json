@@ -191,6 +191,10 @@
       "type": "boolean",
       "description": "True once a merchant edits text; regeneration must not overwrite edited fields."
     },
+    "stale": {
+      "type": "boolean",
+      "description": "FIX-2: a regeneration stopped producing this intent, but it is merchant-edited so it is never auto-retired — the flag surfaces it for the merchant's own retire/approve decision. Absent (false) on every other record; reset when a regeneration produces it again."
+    },
     "generated_at": {
       "type": "string",
       "format": "date-time",
