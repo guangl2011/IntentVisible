@@ -30,6 +30,7 @@ import type {
   PluginDataSource,
   ProductInventoryPayload,
   RunDataMode,
+  ShopMarketResponse,
   SiteIntentResponse,
   SiteAuditReport,
   IntentLibraryDetailResponse,
@@ -91,6 +92,12 @@ export interface PluginApiClient {
   runSiteIntentMatch(shopId: string): Promise<PluginRead<SiteIntentResponse>>;
   /** The shop's Brand Knowledge state — status, current version, provenance, markdown. */
   brandKnowledge(shopId: string): Promise<PluginRead<BrandKnowledgeStateResponse>>;
+  /** The shop's configured market (FIX-7) — nulls when never set in Settings. */
+  shopMarket(shopId: string): Promise<PluginRead<ShopMarketResponse>>;
+  /** Persists the shop's configured market (FIX-7) — the Settings field's write. */
+  updateShopMarket(shopId: string, market: { country: string; language: string }): Promise<PluginRead<ShopMarketResponse>>;
+  /** Clears the shop's configured market (FIX-7) — both halves together; a market is a pair. */
+  clearShopMarket(shopId: string): Promise<PluginRead<ShopMarketResponse>>;
   /** The §00–§11 initial AI-search-visibility audit report (always 200 with per-section no_data when monitoring has not run). */
   siteAudit(shopId: string): Promise<PluginRead<SiteAuditReport>>;
   /** Starts an async site-research KB generation — 202 with the job record. */
@@ -211,6 +218,19 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
         body: JSON.stringify({ shop_id: shopId }),
       }),
     brandKnowledge: (shopId) => get<BrandKnowledgeStateResponse>(`/v1/plugin/brand-knowledge?shop_id=${shopId}`)(),
+    shopMarket: (shopId) => get<ShopMarketResponse>(`/v1/plugin/shops/${shopId}/market`)(),
+    updateShopMarket: (shopId, market) =>
+      pluginFetch<ShopMarketResponse>(baseUrl, `/v1/plugin/shops/${shopId}/market`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(market),
+      }),
+    clearShopMarket: (shopId) =>
+      pluginFetch<ShopMarketResponse>(baseUrl, `/v1/plugin/shops/${shopId}/market`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ country: null, language: null }),
+      }),
     siteAudit: (shopId) => get<SiteAuditReport>(`/v1/plugin/site-audit?shop_id=${shopId}`)(),
     generateBrandKnowledge: (shopId) =>
       pluginFetch<BrandKnowledgeJobResponse>(baseUrl, "/v1/plugin/brand-knowledge/generate", {

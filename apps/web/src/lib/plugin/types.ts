@@ -454,6 +454,15 @@ export interface BrandKnowledgeStateResponse {
   job: BrandKnowledgeJobPayload | null;
 }
 
+/** The GET/PUT/PATCH /v1/plugin/shops/:shop_id/market response body (FIX-7). */
+export interface ShopMarketResponse {
+  shop_id: string;
+  /** ISO 3166-1 alpha-2, or null while never set in Settings. */
+  country: string | null;
+  /** ISO 639-1, or null while never set in Settings. */
+  language: string | null;
+}
+
 /** The POST /v1/plugin/brand-knowledge/upload response body. */
 export interface BrandKnowledgeUploadResponse {
   shop_id: string;
