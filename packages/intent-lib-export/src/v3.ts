@@ -52,6 +52,19 @@ export interface V3ExportInput {
    * Marketing Graph), so the caller pins them at export time. Unranked.
    */
   competitors?: readonly string[];
+  /**
+   * The brand's human display name (FIX-8) — the graph's FIX-7
+   * `brand_name`. When omitted the export falls back to the records'
+   * `brand_id`: honest, but a raw id where a label exists.
+   */
+  brandName?: string;
+  /**
+   * Scenario descriptions by scenario_id (FIX-8) — from the pinned
+   * Marketing Graph's scenario nodes. A record whose id is absent here
+   * (legacy imports mint ids no graph carries) renders its id with the
+   * legacy fallback label, never an invented sentence.
+   */
+  scenarioDescriptions?: Readonly<Record<string, string>>;
 }
 
 /** One PSI §3 prompt record — every measured value carries its provenance inline. */
@@ -66,6 +79,8 @@ export interface V3YamlRecord {
   "Scenario Context": string;
   "Funnel Stage": string;
   Language: string;
+  /** The prompt's branded-detection flag (gotcha #1 status, FIX-8). */
+  Branded: boolean;
   Country: string;
   Brand: string;
   "Competitor Benchmarks": string[];
@@ -102,6 +117,7 @@ export const V3_YamlRecordSchema = z.strictObject({
   "Scenario Context": z.string().min(1),
   "Funnel Stage": z.string().min(1),
   Language: z.string().min(1),
+  Branded: z.boolean(),
   Country: z.string().min(1),
   Brand: z.string().min(1),
   "Competitor Benchmarks": z.array(z.string()),
@@ -181,9 +197,22 @@ function measurementDate(record: IntentLibraryRecordV3): string {
   return to === undefined ? NOT_MEASURED_LABEL : to.slice(0, 10);
 }
 
-/** The scenario anchor the record is pinned to — the id resolves in the library API. */
-function scenarioContext(record: IntentLibraryRecordV3): string {
-  return `${record.scenario_id} (${record.scenario_type})`;
+/**
+ * The scenario's situation sentence (FIX-8): the pinned graph scenario's
+ * own description — `"<type>: <description>"` — resolved through the
+ * caller-supplied lookup. A legacy record's minted id resolves to no
+ * graph scenario, so it prints its id with the legacy label instead of
+ * an invented sentence.
+ */
+function scenarioContextLabel(
+  record: IntentLibraryRecordV3,
+  descriptions: Readonly<Record<string, string>>,
+): string {
+  const description = descriptions[record.scenario_id];
+  if (description === undefined) {
+    return `${record.scenario_id} (${record.scenario_type}) (legacy — no scenario description)`;
+  }
+  return `${record.scenario_type}: ${description}`;
 }
 
 /**
@@ -199,6 +228,7 @@ export function toV3YamlView(input: V3ExportInput): V3YamlExport {
       `a v3 export is one brand's library; found: ${brands.sort().join(", ")}`,
     );
   }
+  const descriptions = input.scenarioDescriptions ?? {};
   const view: V3YamlExport = {
     export_spec: V3_EXPORT_SPEC_NAME,
     schema_version: SCHEMA_VERSION_V3,
@@ -218,11 +248,12 @@ export function toV3YamlView(input: V3ExportInput): V3YamlExport {
         "Intent Category": record.intent_category,
         "Pain Point": record.pain_point,
         Persona: record.persona,
-        "Scenario Context": scenarioContext(record),
+        "Scenario Context": scenarioContextLabel(record, descriptions),
         "Funnel Stage": prompt.funnel_stage,
         Language: prompt.language,
+        Branded: prompt.branded,
         Country: record.country,
-        Brand: record.brand_id,
+        Brand: input.brandName ?? record.brand_id,
         "Competitor Benchmarks": [...view.competitors],
         Source: sourceLabel(record),
         Date: measurementDate(record),
@@ -279,6 +310,7 @@ const V3_CSV_COLUMNS = [
   "Scenario Context",
   "Funnel Stage",
   "Language",
+  "Branded",
   "Country",
   "Brand",
   "Competitor Benchmarks",
@@ -309,6 +341,7 @@ export function renderV3CsvExport(input: V3ExportInput): string {
     record["Scenario Context"],
     record["Funnel Stage"],
     record.Language,
+    record.Branded ? "true" : "false",
     record.Country,
     record.Brand,
     record["Competitor Benchmarks"].join("; "),

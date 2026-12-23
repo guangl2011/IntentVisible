@@ -13,6 +13,7 @@
 import { describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
+import { parseV3YamlExport } from "@intentvisible/intent-lib-export";
 
 import { migratePluginDb, openPluginDb } from "@intentvisible/plugin-schema";
 import type { PluginDb } from "@intentvisible/plugin-schema";
@@ -842,6 +843,36 @@ describe("Correction-spec §4 T7 — the v3 export endpoint", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ count: 0, records: [], brand_id: null });
+  });
+
+  it("resolves the brand name and scenario descriptions from the pinned graph (FIX-8)", async () => {
+    const { harness, app } = await generatedApp();
+    const res = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library/export?shop_id=${SHOP}&format=yaml`,
+    });
+    // FIX-7's resolved display name reaches the export instead of the raw
+    // brand_<slug> id.
+    expect(res.body).toContain("Brand: Solix Demo");
+    expect(res.body).not.toMatch(/Brand: brand_/);
+    // Every Scenario Context row is a resolved situation sentence: a
+    // "<type>: <description>" pair whose description is one the graph
+    // actually carries — quoting-proof (the emitter quotes values with
+    // ": "), read through the same parser a consumer uses.
+    const entry = await harness.mapStore.current(SHOP);
+    if (entry?.map.kind !== "core") throw new Error("recorded map is not a core graph");
+    const descriptions = new Set(
+      entry.map.graph.scenarios.map((scenario) => `${scenario.scenario_type}: ${scenario.description.text}`),
+    );
+    const parsedYaml = parseV3YamlExport(res.body);
+    const rendered = parsedYaml.records.map((row) => row["Scenario Context"]);
+    expect(rendered.length).toBeGreaterThan(0);
+    for (const context of rendered) {
+      expect(descriptions.has(context)).toBe(true);
+    }
+    expect(res.body).not.toContain("(legacy — no scenario description)");
+    // The branded flag rides every row too.
+    expect(res.body).toMatch(/Branded: (true|false)/);
   });
 });
 

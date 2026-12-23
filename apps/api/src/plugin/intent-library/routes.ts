@@ -390,8 +390,10 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
   // the shop's current library records rendered by the deterministic v3
   // renderers (no LLM, no network, no recomputation). Every measured
   // number carries its provenance label; absence renders "not measured".
-  // Competitors come from the pinned map's graph — the record does not
-  // carry them; no map means an empty list, never an invented name.
+  // Competitors, the brand display name (FIX-7's graph field), and the
+  // scenario descriptions (FIX-8) come from the pinned map's graph — the
+  // record does not carry them; no map means the ids fall back, never an
+  // invented name or sentence.
   app.get("/v1/plugin/intent-library/export", async (request, reply) => {
     const query = ExportQuerySchema.safeParse(request.query);
     if (!query.success) {
@@ -405,11 +407,19 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
       deps.pipeline.current(shop.shopId),
       deps.readMap(shop.shopId),
     ]);
-    const competitors =
-      map?.map.kind === "core"
-        ? map.map.graph.competitors.map((competitor) => competitor.name)
-        : [];
-    const input = { records, competitors };
+    const graph = map?.map.kind === "core" ? map.map.graph : null;
+    const input = {
+      records,
+      competitors: graph?.competitors.map((competitor) => competitor.name) ?? [],
+      // FIX-8: human labels over raw ids — the graph's resolved brand_name
+      // and each scenario's own description text. Legacy records whose
+      // minted scenario ids resolve to no graph scenario fall back inside
+      // the renderer, labeled.
+      ...(graph?.brand_name !== undefined ? { brandName: graph.brand_name } : {}),
+      scenarioDescriptions: Object.fromEntries(
+        (graph?.scenarios ?? []).map((scenario) => [scenario.scenario_id, scenario.description.text]),
+      ),
+    };
     const format = query.data.format;
     reply.header("content-type", EXPORT_CONTENT_TYPE[format]);
     reply.header("content-disposition", `attachment; filename="intent-library-${shop.shopId}.${format}"`);

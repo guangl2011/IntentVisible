@@ -13,11 +13,12 @@ records:
     Intent Category: Solution Research
     Pain Point: Overwhelmed by capacity options for a weekend trip
     Persona: Weekend Camper
-    Scenario Context: scenario_legacy_camping_power_rec (daily_pain)
+    Scenario Context: scenario_legacy_camping_power_rec (daily_pain) (legacy — no scenario description)
     Funnel Stage: use_case_scenario
     Language: en
+    Branded: false
     Country: US
-    Brand: brand_solix
+    Brand: Solix
     Competitor Benchmarks:
       - EcoFlow
       - Jackery
@@ -35,11 +36,12 @@ records:
     Intent Category: Technical
     Pain Point: No realistic runtime estimate for a camping fridge
     Persona: Camper/Overlander
-    Scenario Context: scenario_legacy_how_long_fridge (daily_pain)
+    Scenario Context: scenario_legacy_how_long_fridge (daily_pain) (legacy — no scenario description)
     Funnel Stage: use_case_scenario
     Language: en
+    Branded: false
     Country: AU
-    Brand: brand_solix
+    Brand: Solix
     Competitor Benchmarks:
       - EcoFlow
       - Jackery
@@ -57,11 +59,12 @@ records:
     Intent Category: Compliance
     Pain Point: Doubt about battery longevity and warranty terms
     Persona: Camper/Overlander
-    Scenario Context: scenario_legacy_long_term_durability (daily_pain)
+    Scenario Context: scenario_legacy_long_term_durability (daily_pain) (legacy — no scenario description)
     Funnel Stage: use_case_scenario
     Language: en
+    Branded: false
     Country: AU
-    Brand: brand_solix
+    Brand: Solix
     Competitor Benchmarks:
       - EcoFlow
       - Jackery
@@ -79,11 +82,12 @@ records:
     Intent Category: Vendor Comparison
     Pain Point: Cannot tell which power station wins on capacity and runtime
     Persona: Camper/Overlander
-    Scenario Context: scenario_legacy_s2000_vs_rivals (final_shelf_comparison)
+    Scenario Context: scenario_legacy_s2000_vs_rivals (final_shelf_comparison) (legacy — no scenario description)
     Funnel Stage: head_to_head_comparison
     Language: en
+    Branded: false
     Country: AU
-    Brand: brand_solix
+    Brand: Solix
     Competitor Benchmarks:
       - EcoFlow
       - Jackery
@@ -101,11 +105,12 @@ records:
     Intent Category: Vendor Comparison
     Pain Point: Cannot tell which power station wins on capacity and runtime
     Persona: Camper/Overlander
-    Scenario Context: scenario_legacy_s2000_vs_rivals (final_shelf_comparison)
+    Scenario Context: scenario_legacy_s2000_vs_rivals (final_shelf_comparison) (legacy — no scenario description)
     Funnel Stage: head_to_head_comparison
     Language: en
+    Branded: false
     Country: AU
-    Brand: brand_solix
+    Brand: Solix
     Competitor Benchmarks:
       - EcoFlow
       - Jackery
