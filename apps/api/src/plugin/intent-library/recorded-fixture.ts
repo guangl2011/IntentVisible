@@ -468,8 +468,16 @@ export const RECORDED_EXPANSION_INTENT_COUNT: number =
  * derived from the intent the user prompt carries) — cycling forever so
  * repeated generates and re-runs replay deterministically.
  */
-export function recordedLibraryAdapter(): LlmAdapter {
-  const expansions = recordedExpansionResponses();
+export function recordedLibraryAdapter(options?: { mutation?: RecordedExpansionMutation }): LlmAdapter {
+  const expansions = recordedExpansionResponses().map((text) => {
+    if (options?.mutation === undefined) {
+      return text;
+    }
+    // The mutation stands in for a KB change between two generations —
+    // the recorded responses themselves stay byte-identical.
+    const parsed = JSON.parse(text) as { intents: RecordedIntent[] };
+    return JSON.stringify({ intents: applyMutation(parsed.intents, options.mutation) });
+  });
   // The map adapter cycles entity → personas forever; expansion and
   // prompt-generation responses are slotted in by system-prompt dispatch.
   const map = mapAdapter();
@@ -490,6 +498,38 @@ export function recordedLibraryAdapter(): LlmAdapter {
       return map.complete(request);
     },
   };
+}
+
+// ── FIX-2 test mutations ───────────────────────────────────────────────────
+
+/**
+ * A controlled change to the recorded expansion output, applied by
+ * `recordedLibraryAdapter({ mutation })` on a second generation — the
+ * fixture-level stand-in for a KB change between runs. Rewrites keep the
+ * intent's name and topic (so dedup reuses the stored intent_id and bumps
+ * the version) and change exactly the named field.
+ */
+export type RecordedExpansionMutation =
+  | { kind: "rewrite_pain_point"; intent_name: string; pain_point: string }
+  | { kind: "rewrite_keywords"; intent_name: string; demand_keywords: string[] }
+  /** The regeneration no longer produces these intents at all. */
+  | { kind: "drop_intents"; intent_names: string[] };
+
+function applyMutation(intents: RecordedIntent[], mutation: RecordedExpansionMutation): RecordedIntent[] {
+  switch (mutation.kind) {
+    case "rewrite_pain_point":
+      return intents.map((spec) =>
+        spec.intent_name === mutation.intent_name ? { ...spec, pain_point: mutation.pain_point } : spec,
+      );
+    case "rewrite_keywords":
+      return intents.map((spec) =>
+        spec.intent_name === mutation.intent_name
+          ? { ...spec, demand_keywords: [...mutation.demand_keywords] }
+          : spec,
+      );
+    case "drop_intents":
+      return intents.filter((spec) => !mutation.intent_names.includes(spec.intent_name));
+  }
 }
 
 // ── Recorded T4 demand enrichment ─────────────────────────────────────────

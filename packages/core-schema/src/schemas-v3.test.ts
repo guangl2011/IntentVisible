@@ -457,4 +457,23 @@ describe("v3 generation, review and lifecycle fields", () => {
       }),
     ).toBe(true);
   });
+
+  it("keeps stale optional and boolean (FIX-2: the merchant-retire flag)", () => {
+    // Absent on every record that was never flagged — not a required field.
+    const bare = IntentLibraryRecordV3Schema.parse(mutableExample());
+    expect(bare.stale).toBeUndefined();
+    // A flagged merchant-edited record parses and keeps the flag.
+    const flagged = IntentLibraryRecordV3Schema.parse({
+      ...mutableExample(),
+      merchant_edited: true,
+      stale: true,
+    });
+    expect(flagged.stale).toBe(true);
+    expect(
+      isRejected(IntentLibraryRecordV3Schema, {
+        ...exampleIntentLibraryRecordV3,
+        stale: "yes",
+      }),
+    ).toBe(true);
+  });
 });

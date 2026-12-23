@@ -28,6 +28,7 @@ import {
 export type IntentLibraryChangeSource =
   | "merchant_edit"
   | "regeneration"
+  | "regeneration_retired"
   | "demand_enrichment"
   | "prompt_generation"
   | "site_intent_match";

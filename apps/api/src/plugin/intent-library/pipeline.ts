@@ -11,8 +11,13 @@
  * and merchant_edited untouched, (b) carries the merchant-edited fields
  * (intent_name, pain_point, prompts, recommended_content) forward onto a
  * new version when the stored record was merchant-edited, resetting only
- * review_status so changed content re-enters review. Nothing is ever
- * deleted; the audit trail records every version-creating event.
+ * review_status so changed content re-enters review, and (c) never
+ * destroys what the T3 draft does not own: landing_urls, measured demand,
+ * priority, visibility and the T5 prompt surface are carried forward
+ * from the stored version (FIX-2). Intents a run no longer produces are
+ * retired (or, when merchant-edited, marked stale for the merchant to
+ * decide) instead of staying current forever. Nothing is ever deleted;
+ * the audit trail records every version-creating event.
  */
 
 import { randomUUID } from "node:crypto";
@@ -206,7 +211,8 @@ export class IntentLibraryPipeline {
    * landing_urls is set to the URLs the run matched for it — empty for
    * unmatched intents, the honest "no landing page covers this intent
    * yet" state, never a placeholder. Unchanged URLs write nothing.
-   * Returns the number of versions written.
+   * Retired records are frozen history — the write-back never revives
+   * them with fresh URLs (FIX-2). Returns the number of versions written.
    */
   async syncLandingUrls(shopId: string, run: SiteIntentMatchRun): Promise<number> {
     const urlsByIntent = new Map(
@@ -215,6 +221,9 @@ export class IntentLibraryPipeline {
     const records = await this.store.currentRecords(shopId);
     let written = 0;
     for (const record of records) {
+      if (record.review_status === "retired") {
+        continue;
+      }
       const landingUrls = urlsByIntent.get(record.intent_id) ?? [];
       if (JSON.stringify(record.landing_urls) === JSON.stringify(landingUrls)) {
         continue;
@@ -441,11 +450,11 @@ export class IntentLibraryPipeline {
       return { ok: false };
     }
 
-    const written = await this.mergeRecords(job, shopId, existingRecords, outcome.records);
+    const { written, retired } = await this.mergeRecords(shopId, existingRecords, outcome.records);
     const expansionStep = job.steps.find((entry) => entry.step === "intent_expansion");
     if (expansionStep !== undefined) {
       expansionStep.status = "complete";
-      expansionStep.detail = `${written} version(s) written — ${outcome.report.fresh_count} new, ${outcome.report.reused_count} reused, ${outcome.report.dropped.length} candidate(s) dropped`;
+      expansionStep.detail = `${written} version(s) written — ${outcome.report.fresh_count} new, ${outcome.report.reused_count} reused, ${outcome.report.dropped.length} candidate(s) dropped${retired > 0 ? `, ${retired} retired` : ""}`;
     }
     job.records_written = written;
     job.updated_at = this.clock.isoNow();
@@ -511,6 +520,10 @@ export class IntentLibraryPipeline {
     let scored = 0;
     let written = 0;
     for (const record of records) {
+      // Retired records are frozen history — no enrichment write revives them (FIX-2).
+      if (record.review_status === "retired") {
+        continue;
+      }
       const measurement = selectIntentDemand(record.demand.keywords, byKeyword);
       if (measurement.status === "measured") {
         measured += 1;
@@ -599,6 +612,11 @@ export class IntentLibraryPipeline {
     }
     let written = 0;
     for (const record of outcome.records) {
+      // Retired records are frozen history — the buyer-voice pass never
+      // rewrites their prompts (FIX-2).
+      if (record.review_status === "retired") {
+        continue;
+      }
       await this.store.saveVersion(shopId, record, {
         fromVersion: record.intent_version - 1,
         changeSource: "prompt_generation",
@@ -615,16 +633,18 @@ export class IntentLibraryPipeline {
   }
 
   /**
-   * The regeneration merge: skip unchanged content, carry merchant edits
-   * forward, write everything else as a new version with an audit row.
-   * Returns the number of versions written.
+   * The regeneration merge (FIX-2): skip unchanged content, carry the
+   * surface the T3 draft does not own forward from the stored version,
+   * carry merchant edits forward, write everything else as a new version
+   * with an audit row — and retire stored intents the run no longer
+   * produces. Returns the merge writes and retirement writes separately
+   * so the step detail can name them.
    */
   private async mergeRecords(
-    job: IntentLibraryJobRecord,
     shopId: string,
     existingRecords: IntentLibraryRecordV3[],
     generated: IntentLibraryRecordV3[],
-  ): Promise<number> {
+  ): Promise<{ written: number; retired: number }> {
     const storedByIntent = new Map(existingRecords.map((record) => [record.intent_id, record]));
     // Change detection covers the T3/T4-owned surface only: prompts and the
     // required proof are T5-owned (the buyer-voice pass rewrites them every
@@ -650,44 +670,154 @@ export class IntentLibraryPipeline {
     for (const record of generated) {
       const intentId = idOf(record);
       const stored = storedByIntent.get(intentId);
-      const merged =
-        stored?.merchant_edited === true
+      if (stored === undefined) {
+        await this.store.saveVersion(
+          shopId,
+          { ...record, intent_id: intentId },
+          {
+            fromVersion: 0,
+            changeSource: "regeneration",
+            patch: "{}",
+            createdAt: this.clock.isoNow(),
+          },
+        );
+        written += 1;
+        continue;
+      }
+      const merged = mergeRegenerationDraft(record, stored);
+      // The stored row owns the merchant-edited content fields — a
+      // regeneration never overwrites them; resetting review_status lets
+      // changed (non-edited) content re-enter review.
+      const finalRecord =
+        stored.merchant_edited === true
           ? {
-              ...record,
-              intent_id: intentId,
-              // The stored row is the version base — a re-associated record
-              // arrives with dedup's fresh-id version, which would regress.
-              intent_version: stored.intent_version + 1,
+              ...merged,
               intent_name: stored.intent_name,
               pain_point: stored.pain_point,
-              prompts: stored.prompts,
               recommended_content: stored.recommended_content,
-              // The site-intent match owns the landing urls — never the
-              // expansion draft's empty list.
-              landing_urls: stored.landing_urls,
               merchant_edited: true,
               review_status: "draft" as const,
             }
-          : record;
+          : merged;
       // Unchanged content writes nothing: the stored version, its
       // review_status and merchant_edited survive regeneration untouched.
-      if (stored !== undefined && regenerationKey(merged) === regenerationKey(stored)) {
+      if (regenerationKey(finalRecord) === regenerationKey(stored)) {
         continue;
       }
-      await this.store.saveVersion(
-        shopId,
-        stored === undefined ? { ...merged, intent_id: intentId } : merged,
-        {
-          fromVersion: stored === undefined ? 0 : stored.intent_version,
-          changeSource: "regeneration",
-          patch: "{}",
-          createdAt: this.clock.isoNow(),
-        },
-      );
+      await this.store.saveVersion(shopId, finalRecord, {
+        fromVersion: stored.intent_version,
+        changeSource: "regeneration",
+        patch: "{}",
+        createdAt: this.clock.isoNow(),
+      });
+      written += 1;
+    }
+    const retired = await this.retireDroppedIntents(shopId, existingRecords, generated, idOf);
+    return { written, retired };
+  }
+
+  /**
+   * FIX-2 retirement: after merging, every stored current record whose
+   * intent_id this run neither produced nor re-associated stopped being
+   * live. A plain record is retired (review_status "retired", its content
+   * kept as history); a merchant-edited record is never retired
+   * automatically — it is marked `stale: true` and the merchant decides.
+   * Already-retired/stale records are left alone, so a replaying
+   * regeneration writes nothing for them. Returns versions written.
+   */
+  private async retireDroppedIntents(
+    shopId: string,
+    existingRecords: IntentLibraryRecordV3[],
+    generated: IntentLibraryRecordV3[],
+    idOf: (record: IntentLibraryRecordV3) => string,
+  ): Promise<number> {
+    const producedIds = new Set(generated.map((record) => idOf(record)));
+    let written = 0;
+    for (const stored of existingRecords) {
+      if (producedIds.has(stored.intent_id)) {
+        continue;
+      }
+      if (stored.review_status === "retired" || stored.stale === true) {
+        continue;
+      }
+      const flagged = stored.merchant_edited
+        ? { ...stored, intent_version: stored.intent_version + 1, stale: true }
+        : { ...stored, intent_version: stored.intent_version + 1, review_status: "retired" as const };
+      // The v3 contract is the write gate — a shape violation is a loud
+      // error, never a stored bad row.
+      const validated = IntentLibraryRecordV3Schema.parse(flagged);
+      await this.store.saveVersion(shopId, validated, {
+        fromVersion: stored.intent_version,
+        changeSource: "regeneration_retired",
+        patch: stored.merchant_edited ? '{"stale":true}' : '{"review_status":"retired"}',
+        createdAt: this.clock.isoNow(),
+      });
       written += 1;
     }
     return written;
   }
+}
+
+/**
+ * Keyword-set comparison for demand-keyword change detection: order is
+ * the model's phrasing, not ownership signal — the same set re-measures
+ * the same demand.
+ */
+function sameDemandKeywords(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  const sortedB = [...b].sort();
+  return [...a].sort().every((keyword, index) => keyword === sortedB[index]);
+}
+
+/**
+ * The FIX-2 ownership boundary for a regenerated version: the fields the
+ * T3 expansion draft does not own are carried forward from the stored
+ * current version, never reset by the regeneration.
+ *
+ *   - prompts + required_proof are T5-owned (the buyer-voice pass decides
+ *     in the same job whether to regenerate them);
+ *   - landing_urls are the site-intent match's;
+ *   - demand, priority and the visibility measurement survive — except a
+ *     changed demand.keywords set, which orphans the old measurement and
+ *     resets demand + priority to the draft's unmeasured state for T4 to
+ *     re-measure.
+ *
+ * Everything else (names, anchors, evidence, fit, confidence, angle,
+ * recommended_cta) comes from the draft — T3 owns it.
+ */
+export function mergeRegenerationDraft(
+  draft: IntentLibraryRecordV3,
+  stored: IntentLibraryRecordV3,
+): IntentLibraryRecordV3 {
+  const keywordsChanged = !sameDemandKeywords(draft.demand.keywords, stored.demand.keywords);
+  return {
+    ...draft,
+    // The stored row is the version base — a re-associated draft arrives
+    // with dedup's fresh-id version, which would regress.
+    intent_id: stored.intent_id,
+    intent_version: stored.intent_version + 1,
+    prompts: stored.prompts,
+    recommended_content: {
+      ...draft.recommended_content,
+      required_proof: stored.recommended_content.required_proof,
+    },
+    landing_urls: stored.landing_urls,
+    // A changed keywords set orphans the old measurement — demand and the
+    // derived priority reset to the draft's honest unmeasured state for
+    // the new set, and T4 re-measures both in the same job. Carrying the
+    // old priority would break the schema's own invariant
+    // (volume_tier requires demand.status "measured").
+    demand: keywordsChanged ? draft.demand : stored.demand,
+    priority: keywordsChanged ? draft.priority : stored.priority,
+    measurement_status: stored.measurement_status,
+    measurement_source: stored.measurement_source,
+    measurement_provenance: stored.measurement_provenance,
+    visibility_pct: stored.visibility_pct,
+    // Live production again — a previously stale merchant edit resolved.
+    stale: false,
+  };
 }
 
 /**

@@ -302,6 +302,69 @@ describe("IntentLibraryPipeline.syncLandingUrls — the match write-back", () =>
     expect(first).toBe(0);
     expect(second).toBe(0);
   });
+
+  it("skips retired records — the write-back never revives them (FIX-2)", async () => {
+    const { db, records } = await makeRecordedLibrary();
+    const before = await records();
+    const target = before[0]!;
+    // Retire one record through the merchant PATCH (the merchant surface
+    // owns review_status; the pipeline owns the version write).
+    const pipeline = new IntentLibraryPipeline({
+      mapPipeline: {
+        generate: async () => ({ ok: false, reason: "kb_missing", detail: "not exercised here" }),
+      } as never,
+      readBrandKnowledge: async () => null,
+      readProductInventory: async () => null,
+      store: new DrizzleIntentLibraryStore(db),
+      adapter: recordedLibraryAdapter(),
+      clock: fixedClock,
+      runDemandEnrichment: recordedDemandEnrichment(),
+    });
+    const patched = await pipeline.patch(SHOP, target.intent_id, { review_status: "retired" });
+    expect(patched.ok).toBe(true);
+    const retiredVersion = await records().then((all) =>
+      all.find((record) => record.intent_id === target.intent_id)!,
+    );
+
+    // A run that MATCHES the retired record would change its landing_urls —
+    // the write-back must skip it: frozen history, no revival, no version.
+    const written = await writeBack(db, {
+      id: "sim_sync_retired",
+      shopId: SHOP,
+      version: 1,
+      mapId: "mm_sync",
+      mapVersion: 1,
+      inventoryRunId: INVENTORY.id,
+      inventoryVersion: INVENTORY.version,
+      provenance: "generated",
+      matchingMode: "deterministic",
+      intents: [
+        {
+          intent_id: target.intent_id,
+          scenario_id: target.scenario_id,
+          persona_id: target.persona_id,
+          status: "matched",
+          matches: [
+            {
+              url: INVENTORY.pages[0]!.url,
+              title: INVENTORY.pages[0]!.title ?? "",
+              rank: 1,
+              score: 0.9,
+              rationale: { product_alignment: "a", persona_fit: "b", scenario_fit: "c" },
+              evidence: [],
+            },
+          ],
+        },
+      ],
+      createdAt: FIXED_NOW,
+    });
+    expect(written).toBe(0);
+    const after = await records().then((all) =>
+      all.find((record) => record.intent_id === target.intent_id)!,
+    );
+    expect(after.intent_version).toBe(retiredVersion.intent_version);
+    expect(after.landing_urls).toEqual(retiredVersion.landing_urls);
+  });
 });
 
 /** The write-back under test, via the pipeline that owns it. */

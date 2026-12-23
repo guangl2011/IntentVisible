@@ -226,6 +226,13 @@ export const IntentLibraryRecordV3Schema = z
     review_status: z.enum(REVIEW_STATUSES),
     /** True once a merchant edits text; regeneration must not overwrite edited fields. */
     merchant_edited: z.boolean(),
+    /**
+     * FIX-2: a regeneration stopped producing this intent, but it is
+     * merchant-edited so it is never auto-retired — the flag surfaces it
+     * for the merchant's own retire/approve decision. Absent (false) on
+     * every other record; reset when a regeneration produces it again.
+     */
+    stale: z.boolean().optional(),
     generated_at: IsoDateTimeSchema.optional(),
   })
   .superRefine((record, ctx) => {
