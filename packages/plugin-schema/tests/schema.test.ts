@@ -35,6 +35,34 @@ describe("migration applies", () => {
   });
 });
 
+describe("migration 0009 — shop market columns (FIX-7)", () => {
+  it("up: adds nullable country/language to shops; the seed configures the demo shop", async () => {
+    const columns = await db.$client.execute(`PRAGMA table_info(shops)`);
+    const names = columns.rows.map((row) => String(row.name));
+    expect(names).toContain("country");
+    expect(names).toContain("language");
+
+    // Nullable until the merchant sets them — a shop row predating the
+    // column reads as "no market configured", never a silent default.
+    const demo = await db.$client.execute(`SELECT country, language FROM shops WHERE id = '${DEMO_SHOP_ID}'`);
+    expect(demo.rows[0]?.country).toBe("US");
+    expect(demo.rows[0]?.language).toBe("en");
+  });
+
+  it("down: dropping the columns returns the shops table to its 0008 shape", async () => {
+    // The down path of 0009: drop what 0009 added. SQLite supports
+    // DROP COLUMN since 3.35; libsql ships it.
+    await db.$client.execute(`ALTER TABLE shops DROP COLUMN country`);
+    await db.$client.execute(`ALTER TABLE shops DROP COLUMN language`);
+    const columns = await db.$client.execute(`PRAGMA table_info(shops)`);
+    const names = columns.rows.map((row) => String(row.name));
+    expect(names).not.toContain("country");
+    expect(names).not.toContain("language");
+    // The pre-0009 columns survive the down path untouched.
+    expect(names).toEqual(expect.arrayContaining(["id", "shop_domain", "is_demo", "installed_at"]));
+  });
+});
+
 describe("tenant isolation", () => {
   it("carries shop_id on every table (structural, per design §1.5)", () => {
     for (const table of [

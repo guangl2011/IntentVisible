@@ -455,6 +455,10 @@ export async function seedPluginDb(db: PluginDb, seed: DemoSeed = buildDemoSeed(
     shopDomain: seed.shop.shopDomain,
     isDemo: seed.shop.isDemo,
     installedAt: seed.shop.installedAt,
+    // The demo storefront is the Solix-shaped US/EN brand — its market is
+    // configured, not defaulted (FIX-7).
+    country: "US",
+    language: "en",
   });
 
   for (const unit of seed.intentUnits) {

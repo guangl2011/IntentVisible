@@ -30,6 +30,14 @@ export const shops = sqliteTable("shops", {
   /** Demo seed flag — demo rows never mix with live merchant data. */
   isDemo: integer("is_demo", { mode: "boolean" }).notNull().default(false),
   installedAt: text("installed_at").notNull(),
+  /**
+   * The shop's target market (FIX-7): the country/language every
+   * generation (map modeling, intent expansion, prompts) runs for.
+   * Null until the merchant sets them in Settings — the pipelines then
+   * fall back to US/en and log a warning, never a silent default.
+   */
+  country: text("country"),
+  language: text("language"),
 });
 
 /**

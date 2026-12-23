@@ -41,6 +41,9 @@ export interface PluginShopRow {
   shopDomain: string;
   isDemo: boolean;
   installedAt: string;
+  /** The shop's target market (FIX-7) — null until set in Settings. */
+  country: string | null;
+  language: string | null;
 }
 
 export interface IntentUnitRow extends IntentUnit {
@@ -114,6 +117,8 @@ export class DrizzlePluginReadStore implements PluginReadStore {
       shopDomain: row.shopDomain,
       isDemo: row.isDemo,
       installedAt: row.installedAt,
+      country: row.country,
+      language: row.language,
     };
   }
 
