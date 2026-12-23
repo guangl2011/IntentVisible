@@ -55,6 +55,7 @@ import type { LlmAdapter } from "../adapter.js";
 import type { Clock } from "../clock.js";
 import { completeAndParse, parseEnvelope, ModelOutputError, StageAFailure } from "../stage-a/llm.js";
 import { freshStableId } from "../stage-a/graph.js";
+import { PROMPT_SIMILARITY_THRESHOLD, tokenJaccardSimilarity } from "./prompt-similarity.js";
 import { DEFAULT_RETRY_OPTIONS, type RetryOptions } from "../generate.js";
 
 /** The fixed per-intent prompt composition (spec T5). */
@@ -275,6 +276,12 @@ export interface PromptValidationContext {
   language: string;
   /** Normalized texts already written in this shop's run — duplicates fail. */
   existingPromptKeys: ReadonlySet<string>;
+  /**
+   * FIX-5: already-written shop prompts of the SAME funnel stage (other
+   * intents) — token-Jaccard similarity ≥ 0.9 against any of them is a
+   * validation failure fed back into the retry (correction spec §4 T5).
+   */
+  similarPromptStages: readonly RawPrompt[];
 }
 
 export type PromptSetValidation =
@@ -293,17 +300,46 @@ export function validateGeneratedPromptSet(
     trust_support_purchase_validation: 0,
   };
   const seenKeys = new Set<string>();
+  const seenTexts: RawPrompt[] = [];
   for (const prompt of raw.prompts) {
     counts[prompt.funnel_stage] += 1;
     const key = normalizePromptText(prompt.text);
     if (seenKeys.has(key)) {
       return { ok: false, detail: `duplicate prompt text within the intent's set: "${prompt.text}"` };
     }
+    // FIX-5: near-duplicates fail inside the set too — a paraphrase that
+    // slips past the exact-text key ("…for camping?" vs "…for camping
+    // trips?") is the same wasted measurement slot.
+    for (const earlier of seenTexts) {
+      const similarity = tokenJaccardSimilarity(earlier.text, prompt.text);
+      if (similarity >= PROMPT_SIMILARITY_THRESHOLD) {
+        return {
+          ok: false,
+          detail: `near-duplicate prompt within the intent's set (similarity ${similarity.toFixed(2)} ≥ ${PROMPT_SIMILARITY_THRESHOLD}): "${prompt.text}" vs "${earlier.text}"`,
+        };
+      }
+    }
+    seenTexts.push(prompt);
     if (context.existingPromptKeys.has(key)) {
       return {
         ok: false,
         detail: `prompt text duplicates another intent's prompt in this shop: "${prompt.text}"`,
       };
+    }
+    // FIX-5: the shop-wide near-duplicate bar (spec T5) — same funnel
+    // stage, other intents. A paraphrase of an existing same-stage prompt
+    // would measure the same buyer question twice.
+    for (const existing of context.similarPromptStages) {
+      if (existing.funnel_stage !== prompt.funnel_stage) {
+        continue;
+      }
+      const similarity = tokenJaccardSimilarity(existing.text, prompt.text);
+      if (similarity >= PROMPT_SIMILARITY_THRESHOLD) {
+        return {
+          ok: false,
+          detail: `near-duplicate prompt across intents (similarity ${similarity.toFixed(2)} ≥ ${PROMPT_SIMILARITY_THRESHOLD}): "${prompt.text}" vs another intent's ${prompt.funnel_stage} prompt "${existing.text}"`,
+        };
+      }
     }
     seenKeys.add(key);
 
@@ -505,6 +541,15 @@ export async function runLibraryPromptGeneration(
   const shopPromptKeys = new Set<string>(
     input.records.flatMap((record) => record.prompts.map((prompt) => normalizePromptText(prompt.text))),
   );
+  // FIX-5: the shop's already-written prompts with their owning intent —
+  // the near-duplicate bar compares same-stage texts across intents. A
+  // record's own stored prompts stay excluded (its lineage, like the
+  // exact-text keys above); prompts written earlier in this run are
+  // appended as their intents complete.
+  const shopPrompts: { intent_id: string; funnel_stage: FunnelStage; text: string }[] =
+    input.records.flatMap((record) =>
+      record.prompts.map((prompt) => ({ intent_id: record.intent_id, funnel_stage: prompt.funnel_stage, text: prompt.text })),
+    );
   const usedPromptIds = new Set<string>(
     input.records.flatMap((record) => record.prompts.map((prompt) => prompt.prompt_id)),
   );
@@ -573,6 +618,7 @@ export async function runLibraryPromptGeneration(
     for (const key of promptKeysByIntent.get(record.intent_id) ?? []) {
       existingPromptKeys.delete(key);
     }
+    const similarPromptStages = shopPrompts.filter((entry) => entry.intent_id !== record.intent_id);
 
     let parsed: z.output<typeof RawPromptSetSchema>;
     try {
@@ -603,6 +649,7 @@ export async function runLibraryPromptGeneration(
             evidenceUrls: record.evidence_urls,
             language: record.language,
             existingPromptKeys,
+            similarPromptStages,
           });
           if (!validated.ok) {
             throw new ModelOutputError(validated.detail);
@@ -642,6 +689,9 @@ export async function runLibraryPromptGeneration(
     });
     for (const prompt of prompts) {
       shopPromptKeys.add(normalizePromptText(prompt.text));
+      // FIX-5: a later intent in the same run is checked against this
+      // record's freshly written prompts too.
+      shopPrompts.push({ intent_id: record.intent_id, funnel_stage: prompt.funnel_stage, text: prompt.text });
     }
 
     // Idempotent rerun: when the stored record already carries this exact

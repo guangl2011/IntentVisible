@@ -207,6 +207,24 @@ Implement §3. No other package changes. **Acceptance:** schema + JSON Schema + 
 
 ## 7. Spec amendments
 
+### 2026-12-23 — FIX-5: the T5 similarity bar is enforced at generation time
+
+Amends §4 T5's acceptance paragraph:
+
+- **Generation-time check.** The T5 validator
+  (`intent-engine/src/library/prompt-generation.ts::validateGeneratedPromptSet`)
+  enforces the same-stage near-duplicate bar, not just exact-text dedup: a
+  generated prompt whose token-Jaccard similarity to any already-written shop
+  prompt of the SAME funnel stage (other intents) is ≥ 0.9 is a validation
+  failure fed back into the existing retry — a violating prompt is never
+  dropped or rewritten, the same contract as gotcha #1. The bar also applies
+  between prompts inside one intent's set.
+- **One shared implementation.** The token-Jaccard helper moved into
+  `intent-engine/src/library/prompt-similarity.ts` (`tokenJaccardSimilarity`,
+  `promptTokens`, `PROMPT_SIMILARITY_THRESHOLD = 0.9`); the site-visibility
+  library-projection acceptance test uses it and stays as the regression
+  guard over the projected set.
+
 ### 2026-12-23 — FIX-4: visibility runs write back into the library; deterministic re-score
 
 Amends §4 T4 and the library API surface in §4 T3 (new endpoint — see "Spec

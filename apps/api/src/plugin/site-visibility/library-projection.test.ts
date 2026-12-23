@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { IntentLibraryRecordV3 } from "@intentvisible/core-schema";
+import { tokenJaccardSimilarity as similarity } from "@intentvisible/intent-engine";
 
 import { libraryProvenance, projectPromptsFromLibrary } from "./library-projection.js";
 import { BRAND, COMPETITORS, testGraph, testLibraryRecords } from "./fixtures.js";
@@ -24,16 +25,6 @@ function projectAll() {
     },
     { brand: BRAND, competitors: COMPETITORS, language: "en", graph },
   );
-}
-
-/** Token-set Jaccard similarity — the spec's string-similarity stand-in. */
-function similarity(a: string, b: string): number {
-  const tokensOf = (text: string) => new Set(text.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean));
-  const aTokens = tokensOf(a);
-  const bTokens = tokensOf(b);
-  const intersection = [...aTokens].filter((token) => bTokens.has(token)).length;
-  const union = new Set([...aTokens, ...bTokens]).size;
-  return union === 0 ? 0 : intersection / union;
 }
 
 describe("T5 acceptance: the projected fixture run", () => {
