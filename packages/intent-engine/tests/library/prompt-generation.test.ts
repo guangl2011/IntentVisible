@@ -10,14 +10,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildPromptGenerationUserPrompt,
+  hasValidPromptComposition,
   isFirstPersonVoice,
   isGroundedRequiredProof,
   normalizePromptText,
   promptGenerationSystemPrompt,
+  promptsInputDigest,
   runLibraryPromptGeneration,
   validateGeneratedPromptSet,
   type PromptValidationContext,
 } from "../../src/library/prompt-generation.js";
+import { LlmError } from "../../src/adapter.js";
 import type { IntentLibraryRecordV3, MarketingGraph } from "@intentvisible/core-schema";
 import { exampleIntentLibraryRecordV3 } from "@intentvisible/core-schema/testing-v3";
 import { FakeClock, ScriptedAdapter } from "../test-doubles.js";
@@ -311,10 +314,11 @@ describe("shop-wide prompt dedup by normalized text", () => {
     expect(normalizePromptText("What should I look for?")).toBe(normalizePromptText("what should I look for"));
   });
 
-  it("rejects cross-intent duplicates in the runner: the second intent fails typed", async () => {
+  it("fails only the second intent in the runner; the first keeps its new prompts (FIX-3)", async () => {
     const first = testRecord();
     const second = testRecord({ intent_id: "int_second", intent_name: "Another Intent" });
     const adapter = new ScriptedAdapter([validSetResponse(), validSetResponse()]);
+    const saved: IntentLibraryRecordV3[] = [];
     const outcome = await runLibraryPromptGeneration(
       {
         records: [first, second],
@@ -323,13 +327,20 @@ describe("shop-wide prompt dedup by normalized text", () => {
         titlesByUrl: titlesByUrl(),
         generatedAt: "2026-12-01T00:00:00.000Z",
         retry: { max_attempts: 1 },
+        onRecord: async (record) => {
+          saved.push(record);
+        },
       },
       { adapter, clock: new FakeClock() },
     );
-    expect(outcome).toMatchObject({ ok: false, reason: "llm_invalid_output" });
-    if (!outcome.ok) {
-      expect(outcome.detail).toMatch(/int_second/);
-    }
+    // FIX-3: the duplicate is per-intent — the run completes, the first
+    // intent's prompts persist, the second's failure is reported.
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.report.failures).toHaveLength(1);
+    expect(outcome.report.failures[0]).toMatchObject({ intent_id: "int_second", reason: "llm_invalid_output" });
+    expect(saved.map((record) => record.intent_id)).toEqual([first.intent_id]);
+    expect(outcome.records.map((record) => record.intent_id)).toEqual([first.intent_id]);
   });
 });
 
@@ -372,5 +383,197 @@ describe("the system prompt names the pass for fixture dispatch", () => {
   it("is the buyer-voice writer contract", () => {
     expect(promptGenerationSystemPrompt()).toContain("buyer-voice prompt writer");
     expect(promptGenerationSystemPrompt()).toMatch(/head_to_head_comparison/);
+  });
+});
+
+describe("FIX-3 — the prompt regeneration skip policy", () => {
+  /** A record already carrying a generated, digest-stamped 5-prompt set. */
+  async function generatedRecord(overrides?: Partial<IntentLibraryRecordV3>): Promise<IntentLibraryRecordV3> {
+    const outcome = await runLibraryPromptGeneration(
+      { records: [testRecord()], graph: testGraph(), brandName: BRAND, titlesByUrl: titlesByUrl(), generatedAt: "2026-12-01T00:00:00.000Z" },
+      { adapter: new ScriptedAdapter([validSetResponse()]), clock: new FakeClock() },
+    );
+    if (!outcome.ok) {
+      throw new Error("fixture generation failed");
+    }
+    // Overrides apply AFTER generation — an approved review_status in the
+    // overrides must not make the helper's own run skip the record.
+    return { ...outcome.records[0]!, ...overrides };
+  }
+
+  /** Expected digest for a record's own inputs. */
+  function digestOf(record: IntentLibraryRecordV3): string {
+    return promptsInputDigest({
+      intentName: record.intent_name,
+      painPoint: record.pain_point,
+      scenarioId: record.scenario_id,
+      scenarioType: record.scenario_type,
+      competitorNames: COMPETITORS,
+      landingUrls: record.landing_urls,
+    });
+  }
+
+  /** An adapter that must never be called — proves the skip cost nothing. */
+  function mustNotCall(): LlmAdapter & { calls: number } {
+    const adapter = {
+      calls: 0,
+      complete: async () => {
+        adapter.calls += 1;
+        throw new LlmError("unreachable", "the skip policy must not call the LLM", false);
+      },
+    };
+    return adapter;
+  }
+
+  it("skips an approved record under the default policy, LLM untouched", async () => {
+    const record = await generatedRecord({ review_status: "approved" });
+    const adapter = mustNotCall();
+    const outcome = await runLibraryPromptGeneration(
+      { records: [record], graph: testGraph(), brandName: BRAND, titlesByUrl: titlesByUrl(), generatedAt: "2026-12-01T00:00:00.000Z" },
+      { adapter, clock: new FakeClock() },
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.records).toHaveLength(0);
+    expect(outcome.report.approved_skipped).toBe(1);
+    expect(outcome.report.failures).toHaveLength(0);
+    expect(adapter.calls).toBe(0);
+  });
+
+  it("skips a valid set whose inputs are unchanged, LLM untouched", async () => {
+    const record = await generatedRecord();
+    expect(record.prompts_input_digest).toBe(digestOf(record));
+    const adapter = mustNotCall();
+    const outcome = await runLibraryPromptGeneration(
+      { records: [record], graph: testGraph(), brandName: BRAND, titlesByUrl: titlesByUrl(), generatedAt: "2026-12-01T00:00:00.000Z" },
+      { adapter, clock: new FakeClock() },
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.records).toHaveLength(0);
+    expect(outcome.report.unchanged_skipped).toBe(1);
+    expect(adapter.calls).toBe(0);
+  });
+
+  it("regenerates a valid set whose inputs changed since generation (digest mismatch)", async () => {
+    const record = await generatedRecord();
+    const stale = { ...record, intent_name: "why my fridge dies at the campsite" };
+    const outcome = await runLibraryPromptGeneration(
+      { records: [stale], graph: testGraph(), brandName: BRAND, titlesByUrl: titlesByUrl(), generatedAt: "2026-12-01T00:00:00.000Z" },
+      { adapter: new ScriptedAdapter([validSetResponse()]), clock: new FakeClock() },
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.records[0]!.prompts_input_digest).not.toBe(record.prompts_input_digest);
+    expect(outcome.records[0]!.prompts_input_digest).toBe(
+      promptsInputDigest({
+        intentName: "why my fridge dies at the campsite",
+        painPoint: stale.pain_point,
+        scenarioId: stale.scenario_id,
+        scenarioType: stale.scenario_type,
+        competitorNames: COMPETITORS,
+        landingUrls: stale.landing_urls,
+      }),
+    );
+  });
+
+  it("'all' regenerates an approved record and resets review_status to draft", async () => {
+    const record = await generatedRecord({ review_status: "approved" });
+    const outcome = await runLibraryPromptGeneration(
+      { records: [record], graph: testGraph(), brandName: BRAND, titlesByUrl: titlesByUrl(), generatedAt: "2026-12-01T00:00:00.000Z", regenerate: "all" },
+      { adapter: new ScriptedAdapter([validSetResponse()]), clock: new FakeClock() },
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.records[0]!.review_status).toBe("draft");
+    expect(outcome.records[0]!.intent_version).toBe(record.intent_version + 1);
+  });
+
+  it("'unapproved' re-consults the model for a non-approved record even when its inputs are unchanged", async () => {
+    const record = await generatedRecord();
+    const inner = new ScriptedAdapter([validSetResponse()]);
+    let calls = 0;
+    const counting: LlmAdapter = {
+      complete: async (request) => {
+        calls += 1;
+        return inner.complete(request);
+      },
+    };
+    const outcome = await runLibraryPromptGeneration(
+      { records: [record], graph: testGraph(), brandName: BRAND, titlesByUrl: titlesByUrl(), generatedAt: "2026-12-01T00:00:00.000Z", regenerate: "unapproved" },
+      { adapter: counting, clock: new FakeClock() },
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    // The override lifts the digest protection — the model IS consulted.
+    // But an identical regeneration writes no version (idempotence).
+    expect(calls).toBe(1);
+    expect(outcome.records).toHaveLength(0);
+  });
+
+  it("hasValidPromptComposition reads the fixed distribution, not just a count", async () => {
+    const valid = await generatedRecord();
+    expect(hasValidPromptComposition(valid)).toBe(true);
+    // The example fixture's own record is a 1-seed-prompt draft — not the
+    // fixed composition, exactly the shape the default policy regenerates.
+    const draft = testRecord();
+    expect(hasValidPromptComposition(draft)).toBe(false);
+    const fourPrompts = { ...valid, prompts: valid.prompts.slice(0, 4) };
+    expect(hasValidPromptComposition(fourPrompts)).toBe(false);
+  });
+});
+
+describe("FIX-3 — per-intent failure isolation", () => {
+  const BAD_INTENT = "why my camping battery dies before morning";
+
+  /** Fails only buyer-voice calls for the named intent, every attempt. */
+  function failingAdapterFor(intentName: string, inner: LlmAdapter): LlmAdapter {
+    return {
+      complete: async (request) => {
+        if (request.system.includes("buyer-voice prompt writer") && request.user.includes(intentName)) {
+          return { text: "not json at all", model: "fixture-model" };
+        }
+        return inner.complete(request);
+      },
+    };
+  }
+
+  it("one intent's exhausted retries fail only that intent; the other intent persists", async () => {
+    const bad = testRecord({ intent_id: "int_bad", intent_name: BAD_INTENT });
+    const good = testRecord({ intent_id: "int_good", intent_name: "Another Intent" });
+    const saved: IntentLibraryRecordV3[] = [];
+    const outcome = await runLibraryPromptGeneration(
+      {
+        records: [bad, good],
+        graph: testGraph(),
+        brandName: BRAND,
+        titlesByUrl: titlesByUrl(),
+        generatedAt: "2026-12-01T00:00:00.000Z",
+        onRecord: async (record) => {
+          saved.push(record);
+        },
+      },
+      { adapter: failingAdapterFor(BAD_INTENT, new ScriptedAdapter([validSetResponse()])), clock: new FakeClock() },
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.report.failures).toHaveLength(1);
+    expect(outcome.report.failures[0]).toMatchObject({ intent_id: "int_bad", reason: "llm_invalid_output" });
+    // The good intent's prompts were persisted even though the bad intent
+    // shares the run — save-as-you-go, not at the end.
+    expect(saved.map((record) => record.intent_id)).toEqual(["int_good"]);
+    expect(outcome.records.map((record) => record.intent_id)).toEqual(["int_good"]);
+  });
+
+  it("a run where ZERO attempted intents succeed fails typed", async () => {
+    const record = testRecord({ intent_id: "int_bad", intent_name: BAD_INTENT });
+    const outcome = await runLibraryPromptGeneration(
+      { records: [record], graph: testGraph(), brandName: BRAND, titlesByUrl: titlesByUrl(), generatedAt: "2026-12-01T00:00:00.000Z" },
+      { adapter: failingAdapterFor(BAD_INTENT, new ScriptedAdapter([])), clock: new FakeClock() },
+    );
+    expect(outcome).toMatchObject({ ok: false, reason: "llm_invalid_output" });
+    if (!outcome.ok) {
+      expect(outcome.detail).toMatch(/int_bad/);
+    }
   });
 });
