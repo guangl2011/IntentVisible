@@ -16,7 +16,14 @@ import { BUYER_INTENTS, OVERVIEW } from "./plugin-fixtures";
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), {
-    headers: { "content-type": "application/json", data_mode: "llm_simulated", ...init.headers },
+    headers: {
+      "content-type": "application/json",
+      // The fixture-server composition's headers (FIX-6): every plugin
+      // response names its data source; most also name their data_mode.
+      "x-data-source": "fixtures",
+      data_mode: "llm_simulated",
+      ...init.headers,
+    },
     ...init,
   });
 }
@@ -62,6 +69,36 @@ describe("createPluginClient", () => {
 
     const read = await createPluginClient("/plugin-api").overview("shop_solix_demo");
     expect(read.dataMode).toBe("provider_measured");
+  });
+
+  it("carries the x-data-source flag the API served (FIX-6)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(OVERVIEW)));
+    const read = await createPluginClient("/plugin-api").overview("shop_solix_demo");
+    expect(read.dataSource).toBe("fixtures");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse(OVERVIEW, { headers: { "x-data-source": "live" } })),
+    );
+    const live = await createPluginClient("/plugin-api").overview("shop_solix_demo");
+    expect(live.dataSource).toBe("live");
+  });
+
+  it("reads a missing data_mode header as null and a missing x-data-source as live — never a guessed mode (FIX-6)", async () => {
+    // The Intent Library composition: no data_mode header at all. The
+    // client must surface null, not default to llm_simulated — the old
+    // default stamped the demo label onto live-mode reads.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(OVERVIEW), {
+          headers: { "content-type": "application/json", "x-data-source": "live" },
+        }),
+      ),
+    );
+    const read = await createPluginClient("/plugin-api").overview("shop_solix_demo");
+    expect(read.dataMode).toBeNull();
+    expect(read.dataSource).toBe("live");
   });
 
   it("unwraps the intents list route's { shop_id, intents } envelope", async () => {

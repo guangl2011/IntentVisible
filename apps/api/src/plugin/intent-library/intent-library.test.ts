@@ -196,7 +196,6 @@ function makeApp(harness: TestHarness): FastifyInstance {
     pipeline: harness.pipeline,
     readMap: (shopId) => harness.mapStore.current(shopId),
     readEnrichmentRun: async () => null,
-    dataMode: "llm_simulated",
   });
   return app;
 }

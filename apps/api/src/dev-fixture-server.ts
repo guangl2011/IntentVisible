@@ -8,6 +8,9 @@
  *
  * Start: pnpm --filter @intentvisible/api dev:fixtures  (PORT defaults
  * to 4310). The seeded store id is store_acme_fixtures.
+ *
+ * FIX-6: every /v1/plugin response carries `x-data-source: fixtures` —
+ * the Demo banner's flag, separate from the data_mode provenance labels.
  */
 
 import { mkdtempSync } from "node:fs";
@@ -341,6 +344,9 @@ async function main(): Promise<void> {
     jobStore,
     libraryStore,
     shopifyStore: deps.store,
+    // FIX-6: the demo/e2e composition — every /v1/plugin response names
+    // its data source fixtures (the Demo banner's honest flag).
+    pluginDataSource: "fixtures",
     plugin: {
       store: new DrizzlePluginReadStore(pluginDb),
       dataMode: "llm_simulated",
@@ -388,7 +394,6 @@ async function main(): Promise<void> {
       pipeline: demoLibraryPipeline,
       readMap: (shopId) => marketingMapStore.current(shopId),
       readEnrichmentRun: async () => null,
-      dataMode: "llm_simulated",
     },
 
     // Site-intent matching: deterministic by default (no provider, no

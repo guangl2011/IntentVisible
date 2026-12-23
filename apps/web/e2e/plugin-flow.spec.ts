@@ -165,6 +165,26 @@ test("§2.7 red lines: source labels and blind-spot footers on every plugin page
   await expect(page.getByText("attribution model").first()).toBeVisible();
 });
 
+test("demo banner (FIX-6): present on every Library page in fixtures mode", async ({ page }) => {
+  // The banner keys on the transport's x-data-source: fixtures flag, not
+  // on data_mode — the fixture server stamps every /v1/plugin response,
+  // so each Library page shows the honest demo label.
+  test.setTimeout(180_000);
+  await login(page);
+  for (const route of [
+    "/plugin/library",
+    "/plugin/brand-knowledge",
+    "/plugin/marketing-map",
+    "/plugin/intents",
+    "/plugin/products",
+    "/plugin/attribution",
+    "/plugin/site-audit",
+  ]) {
+    await page.goto(route);
+    await expect(page.getByTestId("demo-banner")).toBeVisible();
+  }
+});
+
 test("brand knowledge: empty state → typed generate failure → upload → versioned KB renders", async ({ page, request }) => {
   // Generate round-trip (typed-failure polling) plus first-hit compiles.
   test.setTimeout(180_000);

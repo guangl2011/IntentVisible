@@ -7,6 +7,14 @@
 
 export type RunDataMode = "llm_simulated" | "provider_measured";
 
+/**
+ * FIX-6: which composition served the data — the demo fixture server or a
+ * live deployment — carried on every plugin response's `x-data-source`
+ * header. Separate from RunDataMode: "is this demo data?" and "how was it
+ * produced?" are different questions, and the Demo banner keys on this one.
+ */
+export type PluginDataSource = "fixtures" | "live";
+
 export type AlertSeverity = "p0" | "p1" | "p2";
 
 export type AlertReasonKind =

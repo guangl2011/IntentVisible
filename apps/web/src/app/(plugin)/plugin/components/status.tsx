@@ -27,8 +27,13 @@ export function PluginError({ message }: { message: string }) {
  * Data-mode chip (design §2.7): `provider_measured` vs `llm_simulated`.
  * The tooltip carries the honest explanation of what the numbers mean.
  */
-export function DataModeChip({ dataMode }: { dataMode: "llm_simulated" | "provider_measured" }) {
+export function DataModeChip({ dataMode }: { dataMode: "llm_simulated" | "provider_measured" | null }) {
   const t = useT();
+  // FIX-6: routes that send no data_mode (the Intent Library) render no
+  // chip — absence of a header is never guessed into a mode.
+  if (dataMode === null) {
+    return null;
+  }
   const label = dataMode === "provider_measured" ? t.common.dataModeMeasured : t.common.dataModeSimulated;
   return (
     <span className={`iv-chip iv-chip-dm iv-chip-dm-${dataMode}`} title={label}>

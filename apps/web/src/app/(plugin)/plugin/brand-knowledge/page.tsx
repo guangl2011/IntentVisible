@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getPluginClient } from "../../../../lib/plugin/endpoint";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
-import type { BrandKnowledgeStateResponse, RunDataMode } from "../../../../lib/plugin/types";
+import type { BrandKnowledgeStateResponse, PluginDataSource } from "../../../../lib/plugin/types";
 import { BrandKnowledgeView } from "../components/brand-knowledge-view";
 import { BackLink } from "../components/back-link";
 import { DemoBanner } from "../components/demo-banner";
@@ -24,13 +24,16 @@ import { usePluginPage } from "../use-plugin-page";
 
 interface BrandKnowledgeData {
   state: BrandKnowledgeStateResponse;
-  dataMode: RunDataMode;
+  dataSource: PluginDataSource;
 }
 
 function loadBrandKnowledge(shopId: string): Promise<LoadResult<BrandKnowledgeData>> {
   return loadPlugin(async () => {
     const read = await getPluginClient().brandKnowledge(shopId);
-    return { state: read.payload, dataMode: read.dataMode };
+    // FIX-6: the brand-knowledge routes send no data_mode header, so the
+    // honest served label is the data source (fixtures | live), not a
+    // guessed mode.
+    return { state: read.payload, dataSource: read.dataSource };
   });
 }
 
@@ -121,7 +124,7 @@ export default function BrandKnowledgePage() {
   return (
     <>
       <BackLink href="/plugin/library" label={t.backTo.library} />
-      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
+      {result?.ok ? <DemoBanner dataSource={result.data.dataSource} /> : null}
       <BrandKnowledgeView
         loaded={result}
         generating={generating}

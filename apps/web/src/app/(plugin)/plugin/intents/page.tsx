@@ -190,7 +190,7 @@ export default function BuyerIntentsPage() {
       <BackLink href="/plugin/library" label={t.backTo.library} />
       <h1>{t.buyerIntents.title}</h1>
       <p className="muted">{t.buyerIntents.intro}</p>
-      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
+      {result?.ok ? <DemoBanner dataSource={result.data.dataSource} /> : null}
       {result?.ok ? <DataModeHeader dataMode={result.data.dataMode} /> : null}
       {binding === null || result === null ? (
         <LoadingPanel label={t.simLabels.loadingIntents} />

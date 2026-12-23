@@ -1,3 +1,5 @@
+import { DemoBanner } from "../src/app/(plugin)/plugin/components/demo-banner";
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -776,3 +778,14 @@ describe("ProductInventoryView — matched intents per page", () => {
   });
 });
 
+
+describe("DemoBanner (FIX-6) — keyed on the data source, not data_mode", () => {
+  it("renders for the fixtures data source — demo data is always labeled", () => {
+    const html = renderToStaticMarkup(<DemoBanner dataSource="fixtures" />);
+    expect(html).toContain('data-testid="demo-banner"');
+  });
+
+  it("renders nothing for live — absence is the live state", () => {
+    expect(renderToStaticMarkup(<DemoBanner dataSource="live" />)).not.toContain("demo-banner");
+  });
+});

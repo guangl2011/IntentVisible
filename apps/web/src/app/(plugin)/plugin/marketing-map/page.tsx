@@ -9,7 +9,7 @@ import { useT } from "../../../../lib/plugin/i18n/locale";
 import { BackLink } from "../components/back-link";
 import { DemoBanner } from "../components/demo-banner";
 import { loadPlugin, type LoadResult } from "../../../../lib/plugin/load";
-import type { MarketingMapResponse, RunDataMode, SiteIntentRunPayload } from "../../../../lib/plugin/types";
+import type { MarketingMapResponse, PluginDataSource, SiteIntentRunPayload } from "../../../../lib/plugin/types";
 import { MarketingMapView } from "../components/marketing-map-view";
 import { usePluginPage } from "../use-plugin-page";
 
@@ -32,7 +32,7 @@ interface MapData {
   map: MarketingMapResponse | null;
   /** null = the API answered not_found — no match run yet. */
   siteIntent: SiteIntentRunPayload | null;
-  dataMode: RunDataMode;
+  dataSource: PluginDataSource;
 }
 
 function loadMapData(shopId: string): Promise<LoadResult<MapData>> {
@@ -49,7 +49,7 @@ function loadMapData(shopId: string): Promise<LoadResult<MapData>> {
           throw error;
         }),
       ]);
-      return { map: read.payload, siteIntent: matchRead === null ? null : matchRead.payload.run, dataMode: read.dataMode };
+      return { map: read.payload, siteIntent: matchRead === null ? null : matchRead.payload.run, dataSource: read.dataSource };
     } catch (error) {
       // The map read's typed 404 means "no map yet" — the empty state,
       // not an error panel. Anything else surfaces. The data mode comes
@@ -57,7 +57,7 @@ function loadMapData(shopId: string): Promise<LoadResult<MapData>> {
       // no map must not see a Demo-data banner.
       if (error instanceof NotFoundError) {
         const modeRead = await getPluginClient().intentLibrary(shopId);
-        return { map: null, siteIntent: null, dataMode: modeRead.dataMode };
+        return { map: null, siteIntent: null, dataSource: modeRead.dataSource };
       }
       throw error;
     }
@@ -110,7 +110,7 @@ export default function MarketingMapPage() {
   return (
     <>
       <BackLink href="/plugin/library" label={t.backTo.library} />
-      {result?.ok ? <DemoBanner dataMode={result.data.dataMode} /> : null}
+      {result?.ok ? <DemoBanner dataSource={result.data.dataSource} /> : null}
       <MarketingMapView
         loaded={result}
         generating={generating}

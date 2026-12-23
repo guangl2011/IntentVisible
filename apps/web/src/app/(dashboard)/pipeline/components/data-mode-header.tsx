@@ -19,7 +19,12 @@ export function dataModeCopy(dataMode: RunDataMode): string {
   return DATA_MODE_COPY[dataMode] ?? `Data mode: ${dataMode}`;
 }
 
-export function DataModeHeader({ dataMode }: { dataMode: RunDataMode }) {
+export function DataModeHeader({ dataMode }: { dataMode: RunDataMode | null }) {
+  // FIX-6: routes whose provenance is per record (the Intent Library)
+  // send no data_mode header — null renders nothing, never a guessed mode.
+  if (dataMode === null) {
+    return null;
+  }
   return (
     <p className="data-mode-header" data-mode={dataMode}>
       <strong>Data Mode:</strong> {dataModeCopy(dataMode)}

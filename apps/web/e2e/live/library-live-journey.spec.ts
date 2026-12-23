@@ -52,6 +52,11 @@ function libraryRows(page: Page) {
 test("T6 acceptance journey: KB → library → review → edit → regenerate → products", async ({ page }) => {
   await login(page);
 
+  // FIX-6: live mode never shows the demo banner — the fixture server's
+  // x-data-source flag is what drives it, and this composition serves live.
+  await page.goto("/plugin/intents");
+  await expect(page.getByTestId("demo-banner")).toHaveCount(0);
+
   // ── Upload the KB ────────────────────────────────────────────────
   await page.goto("/plugin/brand-knowledge");
   const kbFile = join(mkdtempSync(join(tmpdir(), "iv-t6-journey-")), "brand-knowledge.md");

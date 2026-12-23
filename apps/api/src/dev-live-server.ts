@@ -9,6 +9,10 @@
  * providers, never for the data the surfaces read.
  *
  * Not a production entrypoint — production composes in server.ts.
+ *
+ * FIX-6: every /v1/plugin response carries `x-data-source: live`, and the
+ * library routes send no response-level data_mode (per-record/per-field
+ * provenance only — never a response-wide llm_simulated stamp).
  */
 
 import { mkdtempSync } from "node:fs";
@@ -219,6 +223,9 @@ async function main(): Promise<void> {
     jobStore,
     libraryStore,
     shopifyStore: deps.store,
+    // FIX-6: the live-mode test server — every /v1/plugin response names
+    // its data source live (never a demo banner, never a fixture seed).
+    pluginDataSource: "live",
     plugin: {
       store: new DrizzlePluginReadStore(pluginDb),
       dataMode: "provider_measured",
@@ -246,7 +253,6 @@ async function main(): Promise<void> {
       pipeline: intentLibraryPipeline,
       readMap: (shopId) => marketingMapStore.current(shopId),
       readEnrichmentRun: async () => null,
-      dataMode: "provider_measured",
     },
     siteIntent: {
       shops: new DrizzlePluginReadStore(pluginDb),
