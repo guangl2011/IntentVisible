@@ -39,12 +39,33 @@ import {
   type IntentLibraryPipelineDeps,
 } from "./pipeline.js";
 import { registerIntentLibraryRoutes } from "./routes.js";
+import { libraryPromptReader } from "./prompt-source.js";
 import {
   RECORDED_EXPANSION_INTENT_COUNT,
   recordedDemandEnrichment,
   recordedLibraryAdapter,
 } from "./recorded-fixture.js";
 import { LlmError, type LlmAdapter } from "@intentvisible/intent-engine";
+import {
+  VisibilityPromptsPipeline,
+  VisibilityRunPipeline,
+} from "../site-visibility/pipeline.js";
+import {
+  recordedAiSearchClient,
+  RECORDED_VISIBILITY_BRAND,
+  RECORDED_VISIBILITY_COMPETITOR,
+} from "../site-visibility/recorded-fixture.js";
+import {
+  DrizzleVisibilityPromptSetStore,
+  DrizzleVisibilityRunStore,
+} from "../site-visibility/store.js";
+import type {
+  ParsedSample,
+  VisibilityPrompt,
+  VisibilityPromptSet,
+  VisibilityRun,
+} from "../site-visibility/types.js";
+import { InProcessQueue } from "../../queue.js";
 
 const SHOP = RECORDED_SHOP;
 const MODEL = RECORDED_MODEL;
@@ -55,9 +76,11 @@ const KB = recordedKb();
 const INVENTORY = recordedInventory();
 const fixedClock = { nowMs: () => Date.parse(FIXED_NOW), isoNow: () => FIXED_NOW, sleep: async () => {} };
 
-function migratedDb(): PluginDb {
+// The migration is awaited so a test's first store write can never race
+// the drizzle migrator on a fresh :memory: database.
+async function migratedDb(): Promise<PluginDb> {
   const db = openPluginDb(":memory:");
-  migratePluginDb(db);
+  await migratePluginDb(db);
   return db;
 }
 
@@ -85,7 +108,7 @@ interface TestHarness {
   mapStore: MemoryMapStore;
 }
 
-function makeHarness(
+async function makeHarness(
   overrides?: {
     blockedMapPipeline?: MarketingMapPipeline;
     /** Overrides the brand-knowledge reader for both the map pipeline and
@@ -98,8 +121,8 @@ function makeHarness(
     runDemandEnrichment?: IntentLibraryPipelineDeps["runDemandEnrichment"];
     readVisibilityIntentVoid?: IntentLibraryPipelineDeps["readVisibilityIntentVoid"];
   },
-): TestHarness {
-  const db = migratedDb();
+): Promise<TestHarness> {
+  const db = await migratedDb();
   const store = new DrizzleIntentLibraryStore(db);
   const mapStore = new MemoryMapStore();
   const readBrandKnowledge = overrides?.readBrandKnowledge ?? (async () => KB);
@@ -180,7 +203,7 @@ function makeApp(harness: TestHarness): FastifyInstance {
 
 describe("IntentLibraryPipeline — the async generation chain", () => {
   it("runs T2 map, T3 expansion, and a typed T4 warning to completion", async () => {
-    const { pipeline } = makeHarness();
+    const { pipeline } = await makeHarness();
     const start = await pipeline.start(SHOP);
     expect(start.ok).toBe(true);
     if (!start.ok) return;
@@ -225,7 +248,7 @@ describe("IntentLibraryPipeline — the async generation chain", () => {
   it("refuses a second start while a job is active", async () => {
     // A map pipeline that never finishes holds the job in `running`.
     const blocked = new Promise<never>(() => {});
-    const { pipeline } = makeHarness({
+    const { pipeline } = await makeHarness({
       blockedMapPipeline: {
         generate: () => blocked,
       } as unknown as MarketingMapPipeline,
@@ -238,7 +261,7 @@ describe("IntentLibraryPipeline — the async generation chain", () => {
   });
 
   it("is idempotent: an unchanged regeneration writes nothing and keeps review state", async () => {
-    const { pipeline, store } = makeHarness();
+    const { pipeline, store } = await makeHarness();
     const first = await pipeline.start(SHOP);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -272,7 +295,7 @@ describe("IntentLibraryPipeline — the async generation chain", () => {
   });
 
   it("re-associates a regenerated renamed intent and writes no redundant version", async () => {
-    const { pipeline } = makeHarness();
+    const { pipeline } = await makeHarness();
     const first = await pipeline.start(SHOP);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -379,7 +402,7 @@ describe("IntentLibraryPipeline — the merchant PATCH", () => {
   }
 
   it("writes a new version and an audit row for a content edit", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     await seeded(harness);
     const before = await harness.pipeline.current(SHOP);
     const target = before[0]!;
@@ -419,7 +442,7 @@ describe("IntentLibraryPipeline — the merchant PATCH", () => {
   });
 
   it("keeps merchant_edited false for a review-status-only patch", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     await seeded(harness);
     const before = await harness.pipeline.current(SHOP);
     const target = before[0]!;
@@ -433,7 +456,7 @@ describe("IntentLibraryPipeline — the merchant PATCH", () => {
   });
 
   it("rejects an empty patch, an unknown intent, and an unknown funnel stage", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     await seeded(harness);
     const before = await harness.pipeline.current(SHOP);
     const target = before[0]!;
@@ -459,7 +482,7 @@ describe("IntentLibraryPipeline — the merchant PATCH", () => {
 
 describe("The Drizzle store — version contract", () => {
   it("serves the highest version per intent and re-validates payloads", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     const start = await harness.pipeline.start(SHOP);
     expect(start.ok).toBe(true);
     if (!start.ok) return;
@@ -477,7 +500,7 @@ describe("The Drizzle store — version contract", () => {
 
 describe("Intent Library routes", () => {
   async function makeRunningApp(): Promise<{ app: FastifyInstance; harness: TestHarness }> {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     return { app: makeApp(harness), harness };
   }
 
@@ -652,7 +675,7 @@ describe("Intent Library routes", () => {
 
 describe("Correction-spec §4 T3 acceptance — the Solix fixture", () => {
   it("generates ≥15 intents over ≥4 stages and ≥4 categories with zero product-title names, all v3-valid", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     const app = makeApp(harness);
     const res = await app.inject({
       method: "POST",
@@ -693,7 +716,7 @@ describe("Correction-spec §4 T3 acceptance — the Solix fixture", () => {
   it("never reaches the seed: the live compat read serves library rows only", async () => {
     // The harness composes exactly what the live server composes — plugin
     // stores and the Intent Library surface, no seed-backed routes.
-    const harness = makeHarness();
+    const harness = await makeHarness();
     const app = makeApp(harness);
 
     // Before generation: live mode has an empty library, so the compat
@@ -719,7 +742,7 @@ describe("Correction-spec §4 T7 — the v3 export endpoint", () => {
    */
   async function generatedApp() {
     let store: DrizzleIntentLibraryStore | null = null;
-    const harness = makeHarness({
+    const harness = await makeHarness({
       runDemandEnrichment: recordedDemandEnrichment(),
       readVisibilityIntentVoid: async (shopId) => {
         const records = store === null ? [] : await store.currentRecords(shopId);
@@ -791,7 +814,7 @@ describe("Correction-spec §4 T7 — the v3 export endpoint", () => {
   });
 
   it("is a typed 400 for an unknown format and 404 for an unknown shop", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     const app = makeApp(harness);
     const badFormat = await app.inject({
       method: "GET",
@@ -809,7 +832,7 @@ describe("Correction-spec §4 T7 — the v3 export endpoint", () => {
   });
 
   it("exports an empty library as a valid, zero-record export", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     const app = makeApp(harness);
     const res = await app.inject({
       method: "GET",
@@ -824,7 +847,7 @@ describe("FIX-1 — failed generation jobs report failed, never complete", () =>
   const plannedStepNames = ["intent_expansion", "demand_enrichment", "prompt_generation"] as const;
 
   it("KB missing → failed with kb_missing and later steps planned", async () => {
-    const { pipeline } = makeHarness({ readBrandKnowledge: async () => null });
+    const { pipeline } = await makeHarness({ readBrandKnowledge: async () => null });
     const start = await pipeline.start(SHOP);
     expect(start.ok).toBe(true);
     if (!start.ok) return;
@@ -848,7 +871,7 @@ describe("FIX-1 — failed generation jobs report failed, never complete", () =>
       ["llm_invalid_output", "map_llm_invalid_output"],
       ["evidence_insufficient", "map_evidence_insufficient"],
     ] as const) {
-      const { pipeline } = makeHarness({
+      const { pipeline } = await makeHarness({
         blockedMapPipeline: {
           generate: async () => ({ ok: false, reason, detail: `recorded ${reason} outage` }),
         } as unknown as MarketingMapPipeline,
@@ -872,7 +895,7 @@ describe("FIX-1 — failed generation jobs report failed, never complete", () =>
 
   it("an expansion LLM failure fails the job at intent_expansion", async () => {
     const recorded = recordedLibraryAdapter();
-    const { pipeline } = makeHarness({
+    const { pipeline } = await makeHarness({
       adapter: {
         complete: async (request) => {
           if (request.system.includes("expanding a usage scenario")) {
@@ -896,7 +919,7 @@ describe("FIX-1 — failed generation jobs report failed, never complete", () =>
 
   it("a prompt-generation failure fails the job at prompt_generation", async () => {
     const recorded = recordedLibraryAdapter();
-    const { pipeline } = makeHarness({
+    const { pipeline } = await makeHarness({
       adapter: {
         complete: async (request) => {
           if (request.system.includes("buyer-voice prompt writer")) {
@@ -921,7 +944,7 @@ describe("FIX-1 — failed generation jobs report failed, never complete", () =>
   });
 
   it("a treg failure completes the job with one demand_enrichment warning", async () => {
-    const { pipeline } = makeHarness();
+    const { pipeline } = await makeHarness();
     const start = await pipeline.start(SHOP);
     expect(start.ok).toBe(true);
     if (!start.ok) return;
@@ -935,7 +958,7 @@ describe("FIX-1 — failed generation jobs report failed, never complete", () =>
   });
 
   it("the happy path stays complete with no warnings and no stale T5 detail", async () => {
-    const { pipeline } = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const { pipeline } = await makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
     const start = await pipeline.start(SHOP);
     expect(start.ok).toBe(true);
     if (!start.ok) return;
@@ -992,7 +1015,7 @@ describe("FIX-2 — regeneration preserves what the draft does not own, retires 
   }
 
   it("a regenerated pain_point keeps the record's landing_urls, demand and priority", async () => {
-    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const harness = await makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
     await generateAndSyncMatch(harness);
 
     // The site-intent match must have landed at least one record — the
@@ -1048,7 +1071,7 @@ describe("FIX-2 — regeneration preserves what the draft does not own, retires 
   });
 
   it("changed demand.keywords reset demand, then T4 re-measures it in the same job", async () => {
-    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const harness = await makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
     await generateAndSyncMatch(harness);
 
     const target = (await harness.pipeline.current(SHOP)).find(
@@ -1090,7 +1113,7 @@ describe("FIX-2 — regeneration preserves what the draft does not own, retires 
   });
 
   it("a missing intent is retired; a merchant-edited one goes stale, not retired", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     const first = await harness.pipeline.start(SHOP);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -1174,7 +1197,7 @@ describe("FIX-2 — regeneration preserves what the draft does not own, retires 
   });
 
   it("the list route hides retired records by default; ?review_status=retired lists them; facets count them", async () => {
-    const harness = makeHarness();
+    const harness = await makeHarness();
     const first = await harness.pipeline.start(SHOP);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -1250,7 +1273,7 @@ describe("FIX-3 — T5 respects approval, fails per intent, and runs after landi
   }
 
   it("an approved intent keeps its prompts through a default regeneration — no new version", async () => {
-    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const harness = await makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
     const first = await harness.pipeline.start(SHOP);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -1279,7 +1302,7 @@ describe("FIX-3 — T5 respects approval, fails per intent, and runs after landi
   });
 
   it("regenerate_prompts:'all' gives the approved intent new prompts and resets it to draft", async () => {
-    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const harness = await makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
     const first = await harness.pipeline.start(SHOP);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -1320,7 +1343,7 @@ describe("FIX-3 — T5 respects approval, fails per intent, and runs after landi
         return recorded.complete(request);
       },
     };
-    const harness = makeHarness({ adapter, runDemandEnrichment: recordedDemandEnrichment() });
+    const harness = await makeHarness({ adapter, runDemandEnrichment: recordedDemandEnrichment() });
     const start = await harness.pipeline.start(SHOP);
     expect(start.ok).toBe(true);
     if (!start.ok) return;
@@ -1353,7 +1376,7 @@ describe("FIX-3 — T5 respects approval, fails per intent, and runs after landi
   });
 
   it("the chain runs the site-intent match before T4/T5 — matched records enter T5 with landing URLs", async () => {
-    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const harness = await makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
     const pipeline = secondPipelineWithSiteMatch(harness);
     const start = await pipeline.start(SHOP);
     expect(start.ok).toBe(true);
@@ -1391,7 +1414,7 @@ describe("FIX-3 — T5 respects approval, fails per intent, and runs after landi
   });
 
   it("no inventory → the site-intent step warns and landing_urls stay empty", async () => {
-    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const harness = await makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
     const pipeline = new IntentLibraryPipeline({
       mapPipeline: harness.mapPipeline,
       readBrandKnowledge: async () => KB,
@@ -1422,3 +1445,497 @@ describe("FIX-3 — T5 respects approval, fails per intent, and runs after landi
     }
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FIX-4 — the visibility write-back, the deterministic re-score, and the
+// /rescore route. Every LLM and treg call replays the recorded fixtures.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("FIX-4 — the visibility write-back and the deterministic re-score", () => {
+  /** A hand-built current record with a chosen demand/priority shape. */
+  function makeRecord(
+    intentId: string,
+    options: {
+      fit: number;
+      volume: number | null;
+      demandStatus: "measured" | "no_data";
+      priority?: IntentLibraryRecordV3["priority"];
+      reviewStatus?: IntentLibraryRecordV3["review_status"];
+    },
+  ): IntentLibraryRecordV3 {
+    const demand: IntentLibraryRecordV3["demand"] = {
+      keywords: [`${intentId} keyword`],
+      monthly_search_volume: options.demandStatus === "measured" ? options.volume : null,
+      cpc: options.demandStatus === "measured" ? 0.5 : null,
+      competition: options.demandStatus === "measured" ? 0.4 : null,
+      status: options.demandStatus,
+      source: options.demandStatus === "measured" ? "dataforseo_measured" : null,
+      enrichment_run_id: options.demandStatus === "measured" ? "kenr_t4" : null,
+      enrichment_version: options.demandStatus === "measured" ? 1 : null,
+    };
+    return {
+      schema_version: "3.0.0",
+      intent_id: intentId,
+      intent_version: 1,
+      scope: "brand",
+      brand_id: "brand_solix",
+      intent_name: `intent ${intentId}`,
+      persona_id: "persona_rv",
+      scenario_id: "scenario_rv_daily",
+      scenario_type: "daily_pain",
+      buyer_stage: "Solution Research",
+      intent_category: "Educational",
+      persona: "RV boondocker",
+      pain_point: "advertised runtime never survives a real 12v fridge overnight",
+      country: "US",
+      language: "en",
+      prompts: [
+        {
+          prompt_id: `prompt_${intentId}_1`,
+          text: `tell me about ${intentId}`,
+          funnel_stage: "use_case_scenario",
+          branded: false,
+          language: "en",
+        },
+      ],
+      recommended_content: {
+        angle: "runtime math",
+        required_proof: "the published spec table",
+        recommended_cta: "see the calculator",
+      },
+      landing_urls: [],
+      sku_ids: [],
+      evidence_urls: ["https://solix-demo.example.com/pages/about"],
+      generation_method: "llm_with_page_evidence",
+      generation_model: MODEL,
+      measurement_status: "not_measured",
+      measurement_source: null,
+      visibility_pct: null,
+      confidence: "high",
+      demand,
+      priority: options.priority ?? {
+        tier: null,
+        volume_tier: null,
+        fit_score: options.fit,
+        void_rate_pct: null,
+        status: "unscored",
+        unscored_reason: "volume_not_measured",
+      },
+      review_status: options.reviewStatus ?? "draft",
+      merchant_edited: false,
+      generated_at: FIXED_NOW,
+    };
+  }
+
+  const COMPETITORS = [RECORDED_VISIBILITY_COMPETITOR];
+
+  /** One monitoring prompt bound to an intent. */
+  function promptFor(intentId: string, index: number): VisibilityPrompt {
+    return {
+      prompt_id: `vp_${intentId}_${index}`,
+      prompt: `monitoring prompt for ${intentId} ${index}`,
+      buyer_stage: "use_case_scenario",
+      intent_category: "Educational",
+      pain_point: "the power dies",
+      persona: "RV boondocker",
+      scenario_context: "off-grid overnight",
+      language: "en",
+      brand: RECORDED_VISIBILITY_BRAND,
+      competitors: COMPETITORS,
+      recommended_proof: "the published spec table",
+      intent_id: intentId,
+    };
+  }
+
+  /** A brand-mention sample (no monitored competitor — counts as void). */
+  const brandSample: ParsedSample = {
+    brand_mentioned: true,
+    rank: 3,
+    sentiment: "positive",
+    cited_urls: [],
+    competitors_mentioned: [],
+    brand_domain_cited: false,
+  };
+  /** A competitor-mention sample (brand absent — not a void). */
+  const competitorSample: ParsedSample = {
+    brand_mentioned: false,
+    rank: 0,
+    sentiment: null,
+    cited_urls: [],
+    competitors_mentioned: [RECORDED_VISIBILITY_COMPETITOR],
+    brand_domain_cited: false,
+  };
+
+  /**
+   * A completed run over a prompt set bound to the given intents. Each
+   * entry names the samples its intent's prompts produced.
+   */
+  function makeRunAndPromptSet(
+    samplesByIntent: Record<string, ParsedSample[]>,
+    overrides?: { runId?: string; promptSetId?: string },
+  ): { run: VisibilityRun; promptSet: VisibilityPromptSet } {
+    const promptSetId = overrides?.promptSetId ?? "vps_fix4";
+    const prompts: VisibilityPrompt[] = [];
+    const attempts: VisibilityRun["attempts"] = [];
+    for (const [intentId, samples] of Object.entries(samplesByIntent)) {
+      const prompt = promptFor(intentId, samples.length);
+      prompts.push(prompt);
+      samples.forEach((parsed, index) => {
+        attempts.push({
+          prompt_id: prompt.prompt_id,
+          engine: "chatgpt_search",
+          attempt: index + 1,
+          status: "measured",
+          answer_text: "recorded answer",
+          parsed,
+          detail: null,
+        });
+      });
+    }
+    const promptSet: VisibilityPromptSet = {
+      id: promptSetId,
+      shopId: SHOP,
+      version: 1,
+      provenance: "generated_from_kb",
+      mapId: "",
+      mapVersion: 0,
+      language: "en",
+      prompts,
+      generationModel: null,
+      sourceScope: null,
+      createdAt: FIXED_NOW,
+    };
+    const run: VisibilityRun = {
+      id: overrides?.runId ?? "vrn_fix4",
+      shopId: SHOP,
+      version: 1,
+      promptSetId,
+      promptSetVersion: promptSet.version,
+      status: "complete",
+      provenance: "treg_measured",
+      engines: [
+        { engine: "chatgpt_search", tool_id: "treg.ai-search.chatgpt.scrape", status: "supported", reason: null },
+      ],
+      attempts,
+      windowStart: FIXED_NOW,
+      windowEnd: FIXED_NOW,
+      brandDomain: null,
+      error: null,
+      createdAt: FIXED_NOW,
+    };
+    return { run, promptSet };
+  }
+
+  /** Saves the records as the store's current versions. */
+  async function seedRecords(store: DrizzleIntentLibraryStore, records: IntentLibraryRecordV3[]): Promise<void> {
+    for (const record of records) {
+      await store.saveVersion(SHOP, record, {
+        fromVersion: 0,
+        changeSource: "regeneration",
+        patch: "{}",
+        createdAt: FIXED_NOW,
+      });
+    }
+  }
+
+  it("writes measured visibility + provenance and re-derives the tier — hand-computed table", async () => {
+    // The hand-computed table (thresholds: high volume ≥ 1000, fit strong
+    // ≥ 0.7, gap open ≥ 25% void):
+    //
+    //   intent   samples (brand/comp)  vis%  void%  vol   fit   tier
+    //   int_s    3 brand, 1 comp (4)    75     75   1500  0.9   S
+    //   int_a    1 brand, 0 comp (1)   100    100    220  0.6   A
+    //   int_b    2 brand, 2 comp (4)    50     50     40  0.9   B (low volume)
+    //   int_novol 1 brand, 0 comp (1)  100    100  no_data —    unscored (volume_not_measured)
+    //   int_absent  — not in the run     —      —      —   —   untouched
+    const { store, pipeline } = await makeHarness();
+    await seedRecords(store, [
+      makeRecord("int_s", { fit: 0.9, volume: 1500, demandStatus: "measured" }),
+      makeRecord("int_a", { fit: 0.6, volume: 220, demandStatus: "measured" }),
+      makeRecord("int_b", { fit: 0.9, volume: 40, demandStatus: "measured" }),
+      makeRecord("int_novol", { fit: 0.9, volume: null, demandStatus: "no_data" }),
+      makeRecord("int_absent", { fit: 0.9, volume: 1500, demandStatus: "measured" }),
+    ]);
+    const { run, promptSet } = makeRunAndPromptSet({
+      int_s: [brandSample, brandSample, brandSample, competitorSample],
+      int_a: [brandSample],
+      int_b: [brandSample, competitorSample, brandSample, competitorSample],
+      int_novol: [brandSample],
+    });
+
+    const written = await pipeline.applyVisibilityRun(SHOP, run, promptSet);
+    expect(written).toBe(4);
+
+    const s = await pipeline.record(SHOP, "int_s");
+    expect(s).toMatchObject({
+      measurement_status: "measured",
+      visibility_pct: 75,
+      measurement_source: "chatgpt_search",
+    });
+    expect(s!.measurement_provenance).toEqual({
+      source: "vrn_fix4",
+      model_id: "chatgpt_search",
+      date_range: { from: FIXED_NOW, to: FIXED_NOW },
+    });
+    expect(s!.priority).toMatchObject({
+      tier: "S",
+      status: "scored",
+      volume_tier: "high",
+      fit_score: 0.9,
+      void_rate_pct: 75,
+    });
+    expect(s!.intent_version).toBe(2);
+
+    const a = await pipeline.record(SHOP, "int_a");
+    expect(a!.priority).toMatchObject({ tier: "A", status: "scored", void_rate_pct: 100 });
+    expect(a!.visibility_pct).toBe(100);
+
+    const b = await pipeline.record(SHOP, "int_b");
+    expect(b!.priority).toMatchObject({ tier: "B", status: "scored", volume_tier: "low" });
+    expect(b!.visibility_pct).toBe(50);
+
+    // Measured visibility is written even where the tier stays unscored —
+    // no_data volume is volume_not_measured, never a guessed tier.
+    const novol = await pipeline.record(SHOP, "int_novol");
+    expect(novol).toMatchObject({ measurement_status: "measured", visibility_pct: 100 });
+    expect(novol!.priority).toMatchObject({
+      tier: null,
+      status: "unscored",
+      unscored_reason: "volume_not_measured",
+    });
+
+    // An intent the run did not measure keeps its previous visibility.
+    const absent = await pipeline.record(SHOP, "int_absent");
+    expect(absent).toMatchObject({
+      measurement_status: "not_measured",
+      visibility_pct: null,
+      intent_version: 1,
+    });
+
+    // The audit trail names the visibility run as the change source.
+    const audit = await pipeline.audit(SHOP, "int_s");
+    expect(audit[0]!.changeSource).toBe("visibility_run");
+    expect(audit[0]!.fromVersion).toBe(1);
+  });
+
+  it("replaying the same run writes nothing (idempotent)", async () => {
+    const { store, pipeline } = await makeHarness();
+    await seedRecords(store, [makeRecord("int_s", { fit: 0.9, volume: 1500, demandStatus: "measured" })]);
+    const { run, promptSet } = makeRunAndPromptSet({ int_s: [brandSample, brandSample] });
+    expect(await pipeline.applyVisibilityRun(SHOP, run, promptSet)).toBe(1);
+    expect(await pipeline.applyVisibilityRun(SHOP, run, promptSet)).toBe(0);
+    const record = await pipeline.record(SHOP, "int_s");
+    expect(record!.intent_version).toBe(2);
+  });
+
+  it("a retired record is frozen history — the write-back never revives it", async () => {
+    const { store, pipeline } = await makeHarness();
+    await seedRecords(store, [
+      makeRecord("int_retired", { fit: 0.9, volume: 1500, demandStatus: "measured", reviewStatus: "retired" }),
+    ]);
+    const { run, promptSet } = makeRunAndPromptSet({ int_retired: [brandSample] });
+    expect(await pipeline.applyVisibilityRun(SHOP, run, promptSet)).toBe(0);
+    const record = await pipeline.record(SHOP, "int_retired");
+    expect(record).toMatchObject({ measurement_status: "not_measured", intent_version: 1 });
+  });
+
+  it("/rescore re-derives priority from stored inputs with zero adapter and treg calls", async () => {
+    let adapterCalls = 0;
+    let enrichmentCalls = 0;
+    const adapter: LlmAdapter = {
+      complete: async (_request) => {
+        adapterCalls += 1;
+        throw new LlmError("unreachable", "the rescore must never call the model", false);
+      },
+    };
+    const { store, pipeline } = await makeHarness({
+      adapter,
+      runDemandEnrichment: async () => {
+        enrichmentCalls += 1;
+        return { ok: false, reason: "treg_unavailable", detail: "must never be called" };
+      },
+      readVisibilityIntentVoid: async () => new Map([["int_gap", 75]]),
+    });
+    // int_gap's stored priority is stale: demand is measured, the latest
+    // visibility run holds a 75% void, but the record still says
+    // unscored/gap_not_measured. The re-score fixes exactly this.
+    await seedRecords(store, [
+      makeRecord("int_gap", {
+        fit: 0.9,
+        volume: 1500,
+        demandStatus: "measured",
+        priority: {
+          tier: null,
+          volume_tier: "high",
+          fit_score: 0.9,
+          void_rate_pct: null,
+          status: "unscored",
+          unscored_reason: "gap_not_measured",
+        },
+      }),
+      makeRecord("int_fresh", {
+        fit: 0.9,
+        volume: 1500,
+        demandStatus: "measured",
+        // T4's honest block for this state: measured volume, no visibility
+        // measurement — so the re-score finds nothing to change.
+        priority: {
+          tier: null,
+          volume_tier: "high",
+          fit_score: 0.9,
+          void_rate_pct: null,
+          status: "unscored",
+          unscored_reason: "gap_not_measured",
+        },
+      }),
+    ]);
+
+    const result = await pipeline.rescore(SHOP);
+    expect(adapterCalls).toBe(0);
+    expect(enrichmentCalls).toBe(0);
+    expect(result).toEqual({ written: 1, scored: 1 });
+    const gap = await pipeline.record(SHOP, "int_gap");
+    expect(gap!.priority).toMatchObject({
+      tier: "S",
+      status: "scored",
+      void_rate_pct: 75,
+    });
+    expect(gap!.intent_version).toBe(2);
+    const audit = await pipeline.audit(SHOP, "int_gap");
+    expect(audit[0]!.changeSource).toBe("rescore");
+    // The already-correct record wrote nothing.
+    const fresh = await pipeline.record(SHOP, "int_fresh");
+    expect(fresh!.intent_version).toBe(1);
+  });
+
+  it("POST /v1/plugin/intent-library/rescore returns the re-score summary", async () => {
+    const harness = await makeHarness({
+      readVisibilityIntentVoid: async () => new Map([["int_gap", 75]]),
+    });
+    await seedRecords(harness.store, [
+      makeRecord("int_gap", {
+        fit: 0.9,
+        volume: 1500,
+        demandStatus: "measured",
+        priority: {
+          tier: null,
+          volume_tier: "high",
+          fit_score: 0.9,
+          void_rate_pct: null,
+          status: "unscored",
+          unscored_reason: "gap_not_measured",
+        },
+      }),
+    ]);
+    const app = makeApp(harness);
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/intent-library/rescore",
+      body: { shop_id: SHOP },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ shop_id: SHOP, versions_written: 1, scored: 1 });
+
+    const unknown = await app.inject({
+      method: "POST",
+      url: "/v1/plugin/intent-library/rescore",
+      body: { shop_id: "shop_unknown" },
+    });
+    expect(unknown.statusCode).toBe(404);
+  });
+
+  it(
+    "fixture: generate → recorded visibility run → the afterRun seam writes tiers and visibility back",
+    async () => {
+    const harness = await makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    const first = await harness.pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const job = await settled(harness.pipeline, first.job.job_id);
+    expect(job.status).toBe("complete");
+
+    const promptSetStore = new DrizzleVisibilityPromptSetStore(harness.db);
+    const runStore = new DrizzleVisibilityRunStore(harness.db);
+    // T5: the prompt set is a projection of the library — its version IS
+    // the library version it read, so a written visibility_pct is always
+    // traceable to the prompts that measured it (FIX-4 point 5).
+    const promptsPipeline = new VisibilityPromptsPipeline({
+      promptSetStore,
+      readLibraryPrompts: libraryPromptReader(harness.store),
+      clock: fixedClock,
+    });
+    const projected = await promptsPipeline.generate({
+      shopId: SHOP,
+      brand: RECORDED_VISIBILITY_BRAND,
+      competitors: COMPETITORS,
+      language: "en",
+    });
+    expect(projected.ok).toBe(true);
+    if (!projected.ok) return;
+    expect(projected.set.version).toBeGreaterThan(0);
+
+    const queue = new InProcessQueue(1);
+    const runPipeline = new VisibilityRunPipeline({
+      promptSetStore,
+      runStore,
+      treg: recordedAiSearchClient(),
+      queue,
+      clock: fixedClock,
+      // The production wiring's seam — the run flows into the library
+      // the moment it completes.
+      afterRun: async (run) => {
+        const set = await promptSetStore.get(run.promptSetId);
+        if (set !== null) {
+          await harness.pipeline.applyVisibilityRun(run.shopId, run, set);
+        }
+      },
+    });
+    const started = await runPipeline.start({ shopId: SHOP });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    // The run reaches "complete" a moment before the afterRun write-back
+    // lands — wait for the library, not the run.
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const recordsNow = await harness.pipeline.current(SHOP);
+      if (recordsNow.some((record) => record.measurement_status === "measured")) break;
+      if (Date.now() > deadline) throw new Error("the visibility write-back never landed");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    const records = await harness.pipeline.current(SHOP);
+    const measured = records.filter(
+      (record) => record.measurement_status === "measured" && record.visibility_pct !== null,
+    );
+    // The journey-level acceptance: measured visibility values exist…
+    expect(measured.length).toBeGreaterThan(0);
+    for (const record of measured) {
+      expect(record.measurement_source).toContain("chatgpt_search");
+      expect(record.measurement_provenance?.source).toMatch(/^vrn_/);
+      expect(record.measurement_provenance?.date_range.from).toBe(FIXED_NOW);
+    }
+    // …and so do derived tiers where demand is measured.
+    const scored = records.filter((record) => record.priority.tier !== null);
+    expect(scored.length).toBeGreaterThan(0);
+    for (const record of scored) {
+      expect(["S", "A", "B"]).toContain(record.priority.tier);
+      expect(record.demand.status).toBe("measured");
+    }
+    // no_data volume never becomes a tier — it stays honestly unscored.
+    for (const record of records) {
+      if (record.demand.status === "no_data" && record.priority.tier === null) {
+        expect(record.priority.unscored_reason).toBe("volume_not_measured");
+      }
+      if (record.measurement_status === "measured") {
+        const audit = await harness.pipeline.audit(SHOP, record.intent_id);
+        expect(audit[0]!.changeSource).toBe("visibility_run");
+      }
+    }
+  },
+    // Two recorded chains in one test — the generation job and a full
+    // all-engines monitoring run — comfortably past the 5s default.
+    30_000,
+  );
+});
+

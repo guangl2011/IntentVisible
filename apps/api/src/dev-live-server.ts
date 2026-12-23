@@ -35,6 +35,7 @@ import { DrizzleMarketingMapStore } from "./plugin/marketing-map/store.js";
 import { recordedAdapter } from "./plugin/marketing-map/recorded-fixture.js";
 import { DrizzleIntentLibraryStore } from "./plugin/intent-library/store.js";
 import { IntentLibraryPipeline } from "./plugin/intent-library/pipeline.js";
+import { libraryPromptReader } from "./plugin/intent-library/prompt-source.js";
 import { recordedLibraryAdapter, recordedDemandEnrichment } from "./plugin/intent-library/recorded-fixture.js";
 import { SiteIntentPipeline } from "./plugin/site-intent/pipeline.js";
 import { DrizzleSiteIntentStore } from "./plugin/site-intent/store.js";
@@ -44,6 +45,11 @@ import {
   DrizzleVisibilityPromptSetStore,
   DrizzleVisibilityRunStore,
 } from "./plugin/site-visibility/store.js";
+import {
+  VisibilityPromptsPipeline,
+  VisibilityRunPipeline,
+} from "./plugin/site-visibility/pipeline.js";
+import { recordedAiSearchClient } from "./plugin/site-visibility/recorded-fixture.js";
 import { DEMO_SHOP_ID } from "@intentvisible/plugin-schema/seed";
 import {
   TEST_ACCESS_TOKEN,
@@ -176,6 +182,38 @@ async function main(): Promise<void> {
     log: (...parts) => console.log(...parts),
   });
 
+  // FIX-4: the monitoring runner replays the recorded AI-search answers —
+  // no treg token, no network — and a completed run writes the measured
+  // visibility straight back into the library records through the afterRun
+  // seam, exactly as the production wiring does.
+  const siteVisibility = {
+    shops: new DrizzlePluginReadStore(pluginDb),
+    promptsPipeline: new VisibilityPromptsPipeline({
+      promptSetStore: visibilityPromptSetStore,
+      // T5: prompts are read from the shop's Intent Library — approved
+      // intents only, or all with the flagged fallback.
+      readLibraryPrompts: libraryPromptReader(intentLibraryStore),
+      readMarketingMap: (shopId) => marketingMapStore.current(shopId),
+      clock,
+    }),
+    runPipeline: new VisibilityRunPipeline({
+      promptSetStore: visibilityPromptSetStore,
+      runStore: visibilityRunStore,
+      treg: recordedAiSearchClient(),
+      queue: deps.queue,
+      clock,
+      log: (event) => console.log(event),
+      afterRun: async (run) => {
+        const promptSet = await visibilityPromptSetStore.get(run.promptSetId);
+        if (promptSet !== null) {
+          await intentLibraryPipeline.applyVisibilityRun(run.shopId, run, promptSet);
+        }
+      },
+    }),
+    promptSetStore: visibilityPromptSetStore,
+    runStore: visibilityRunStore,
+  };
+
   const app = buildApp({
     pipeline,
     jobStore,
@@ -215,10 +253,12 @@ async function main(): Promise<void> {
       pipeline: siteIntentRef.current,
       dataMode: "provider_measured",
     },
-    // Site-audit read: mounts unconditionally, renders no_data sections
-    // until a visibility run exists. The monitoring runner does not mount
-    // here — the live test server has no treg token by design (the T4
-    // enrichment rides the recorded replay instead).
+    // Site-audit read: the §00–§11 GEO report read over the same visibility
+    // monitoring rows and the Marketing Map. Read-only and free — it mounts
+    // unconditionally; sections without a completed run render no_data.
+    // FIX-4: the monitoring runner itself now mounts below with the
+    // recorded AI-search client (the live test server has no treg token by
+    // design — the T4 enrichment and the visibility run replay fixtures).
     siteAudit: {
       shops: new DrizzlePluginReadStore(pluginDb),
       runStore: visibilityRunStore,
@@ -226,6 +266,7 @@ async function main(): Promise<void> {
       readMarketingMap: (shopId) => marketingMapStore.current(shopId),
       nowIso: () => clock.isoNow(),
     },
+    siteVisibility,
   });
   registerShopifyRoutes(app, deps);
 

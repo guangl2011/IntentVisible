@@ -114,4 +114,52 @@ test("T6 acceptance journey: KB → library → review → edit → regenerate �
   await page.getByTestId("site-intent-run").click();
   await expect(page.getByTestId("product-inventory-table")).toBeVisible();
   await expect(page.locator('[data-testid^="page-matched-intent-"]').first()).toBeVisible();
+
+  // ── FIX-4: the visibility run writes back into the library ──────────
+  // The live server's monitoring runner replays the recorded AI-search
+  // answers; a completed run flows through the afterRun seam into the
+  // library records' visibility_pct, measurement provenance and tiers.
+  // The monitoring scope is the approved intents only (the prompt set's
+  // projection scope), so the merchant approves the rest of the library
+  // first — measured-demand intents ride along, and their tiers derive.
+  await page.goto("/plugin/intents");
+  const rows = libraryRows(page);
+  const rowCount = await rows.count();
+  for (let index = 0; index < rowCount; index += 1) {
+    await rows.nth(index).locator('input[type="checkbox"]').check();
+  }
+  await page.getByTestId("bulk-approve").click();
+  await expect(page.locator('[data-testid^="review-"]').filter({ hasText: "Approved" })).toHaveCount(rowCount);
+
+  // The brand matches the recorded KB; the recorded client answers some
+  // prompts brand-led and some competitor-led, so the numbers are real
+  // measured shares, not constants.
+  const liveApi = "http://127.0.0.1:4311";
+  const projected = await page.request.post(`${liveApi}/v1/plugin/visibility/prompts/generate`, {
+    data: { shop_id: "shop_solix_demo", brand: "Solix Demo", competitors: ["EcoFlow", "Jackery"] },
+  });
+  expect(projected.ok()).toBeTruthy();
+  const started = await page.request.post(`${liveApi}/v1/plugin/visibility/run`, {
+    data: { shop_id: "shop_solix_demo" },
+  });
+  expect(started.ok()).toBeTruthy();
+  await expect
+    .poll(
+      async () => {
+        const read = await page.request.get(`${liveApi}/v1/plugin/visibility/run?shop_id=shop_solix_demo`);
+        return read.ok() ? (await read.json()).run.status : "missing";
+      },
+      { message: "visibility run completes", timeout: 60_000 },
+    )
+    .toBe("complete");
+
+  // ── The Buyer Intent Report: a derived tier and a measured visibility ─
+  await page.goto("/plugin/intents");
+  await expect(page.locator('[data-testid^="priority-"]').filter({ hasText: /[SAB]/ }).first()).toBeVisible();
+  await expect(page.locator('[data-testid^="visibility-"]').first()).toContainText("%");
+
+  // The deterministic re-score refreshes tiers without a regeneration —
+  // the report confirms the call landed.
+  await page.getByTestId("recalculate-priority").click();
+  await expect(page.getByTestId("recalculated-priority")).toBeVisible();
 });

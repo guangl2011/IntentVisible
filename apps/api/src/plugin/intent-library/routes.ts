@@ -18,6 +18,10 @@
  *     → 200 { record, chain } | 404
  *   PATCH /v1/plugin/intent-library/:intent_id
  *     → 200 { record } | 404 | 400 invalid_request
+ *   POST /v1/plugin/intent-library/rescore {shop_id}
+ *     → 200 { shop_id, versions_written, scored } | 404
+ *       FIX-4: re-derives every record's priority from stored demand/fit/
+ *       visibility — deterministic code, no LLM and no treg call.
  *
  * The shop lookup runs first on every route: an unknown shop id is a
  * typed 404, never a silent read or write. Live data only — this surface
@@ -134,6 +138,9 @@ const ListQuerySchema = z.strictObject({
 
 const RecordQuerySchema = z.strictObject({ shop_id: ShopIdSchema });
 
+/** FIX-4: the re-score call — the shop id is the whole body. */
+const RescoreBodySchema = z.strictObject({ shop_id: ShopIdSchema });
+
 const EXPORT_FORMATS = ["yaml", "json", "csv"] as const;
 
 const ExportQuerySchema = z.strictObject({
@@ -213,6 +220,26 @@ export function registerIntentLibraryRoutes(app: FastifyInstance, deps: IntentLi
       return fail(reply, "generation_in_progress", start.detail);
     }
     return await reply.code(202).send({ job: start.job });
+  });
+
+  // FIX-4: re-derive every record's priority from stored demand/fit/visibility
+  // — deterministic code, no LLM and no treg call (spec amendment 2026-12-23).
+  app.post("/v1/plugin/intent-library/rescore", async (request, reply) => {
+    mode(reply, deps);
+    const body = RescoreBodySchema.safeParse(request.body);
+    if (!body.success) {
+      return fail(reply, "invalid_request", firstIssue(body.error));
+    }
+    const shop = await deps.shops.getShop(body.data.shop_id);
+    if (!shop) {
+      return fail(reply, "not_found", `unknown shop id ${body.data.shop_id}`);
+    }
+    const result = await deps.pipeline.rescore(shop.shopId);
+    return await reply.send({
+      shop_id: shop.shopId,
+      versions_written: result.written,
+      scored: result.scored,
+    });
   });
 
   app.get("/v1/plugin/intent-library/jobs/:job_id", async (request, reply) => {

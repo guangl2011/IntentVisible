@@ -32,6 +32,7 @@ import type {
   IntentLibraryDetailResponse,
   IntentLibraryJobEnvelope,
   IntentLibraryListResponse,
+  IntentLibraryRescoreResponse,
 } from "./types";
 
 /** A PATCH body — every field optional, at least one required (the API validates the same rule). */
@@ -109,6 +110,8 @@ export interface PluginApiClient {
   generateIntentLibrary(shopId: string): Promise<PluginRead<IntentLibraryJobEnvelope>>;
   /** Polls a library generation job. */
   intentLibraryJob(shopId: string, jobId: string): Promise<PluginRead<IntentLibraryJobEnvelope>>;
+  /** FIX-4: re-derives every record's priority from stored inputs — no LLM, no treg. */
+  rescoreIntentLibrary(shopId: string): Promise<PluginRead<IntentLibraryRescoreResponse>>;
 }
 
 interface ErrorEnvelope {
@@ -257,5 +260,12 @@ export function createPluginClient(baseUrl: string): PluginApiClient {
       }),
     intentLibraryJob: (shopId: string, jobId: string) =>
       get<IntentLibraryJobEnvelope>(`/v1/plugin/intent-library/jobs/${encodeURIComponent(jobId)}`)(),
+    /** FIX-4: re-derives every record's priority from stored demand/fit/visibility. */
+    rescoreIntentLibrary: (shopId: string) =>
+      pluginFetch<IntentLibraryRescoreResponse>(baseUrl, "/v1/plugin/intent-library/rescore", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ shop_id: shopId }),
+      }),
   };
 }

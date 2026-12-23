@@ -837,3 +837,10 @@ export interface IntentLibraryJobEnvelope {
   job: IntentLibraryJobPayload;
 }
 
+/** The POST /intent-library/rescore response (FIX-4). */
+export interface IntentLibraryRescoreResponse {
+  shop_id: string;
+  versions_written: number;
+  scored: number;
+}
+
