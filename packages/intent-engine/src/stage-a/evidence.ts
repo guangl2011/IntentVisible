@@ -25,6 +25,9 @@ export const STAGE_A_DROP_REASONS = [
   "self_competitor",
   "persona_incomplete",
   "capacity",
+  // The KB path's 3-4 persona cap: a persona that survived validation but lost
+  // the cap race (kept: the 4 with the most evidence-cited traits).
+  "persona_cap",
 ] as const;
 export type StageADropReason = (typeof STAGE_A_DROP_REASONS)[number];
 

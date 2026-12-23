@@ -14,7 +14,7 @@ import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 
 import type { LlmAdapter, LlmRequest } from "@intentvisible/intent-engine";
-import { LlmError } from "@intentvisible/intent-engine";
+import { LlmError, runKbStageA } from "@intentvisible/intent-engine";
 import { MarketingGraphSchema } from "@intentvisible/core-schema";
 
 import type { BrandKnowledgeContent } from "../brand-knowledge/types.js";
@@ -451,3 +451,82 @@ describe("marketing-map routes", () => {
     expect(body.map).toEqual(legacyPayload);
   });
 });
+
+describe("persona cap (FIX-9) — the KB path never stores more than 4 personas", () => {
+  /** The recorded personas carry 7 evidence-cited traits each, so a cloned
+   *  6-persona response resolves the cap purely by model order — the exact
+   *  recorded-fixture scenario the FIX acceptance names. */
+  function sixPersonas(): unknown[] {
+    const base = recordedPersonas() as Array<Record<string, unknown>>;
+    return [...base, ...base.map((persona, index) => ({ ...persona, archetype: `Extra Persona ${index + 1}` }))];
+  }
+
+  function kbInput() {
+    return {
+      brandId: "brand_map_test",
+      brandName: "Solix Demo",
+      country: "US",
+      language: "en",
+      graphVersion: 1,
+      generatedAt: FIXED_NOW,
+      evidence: {
+        kbMarkdown: KB.markdown,
+        brandName: "Solix Demo",
+        inventoryPages: INVENTORY.pages.map((page) => ({
+          url: page.url,
+          title: page.title,
+          classification: page.classification,
+          evidence: page.evidence.map((item) => ({ kind: item.kind, detail: item.detail })),
+        })),
+      },
+    };
+  }
+
+  it("recorded fixture returning 6 personas → runKbStageA graph has 4 personas and 2 persona_cap drop events", async () => {
+    const outcome = await runKbStageA(kbInput(), {
+      adapter: scriptedAdapter([recordedEntityResponse(), recordedPersonasEnvelope(sixPersonas())]),
+      clock: fixedClock,
+    });
+
+    if (!outcome.ok) {
+      throw new Error(`expected ok, got ${outcome.reason}: ${outcome.detail}`);
+    }
+    expect(outcome.graph.personas).toHaveLength(4);
+    expect(outcome.graph.personas.map((persona) => persona.archetype)).toEqual([
+      "RV Boondocker",
+      "Weekend Van Worker",
+      "Backup-Prepared Homeowner",
+      "Extra Persona 1",
+    ]);
+    const capDrops = outcome.dropped.filter((event) => event.reason === "persona_cap");
+    expect(capDrops).toHaveLength(2);
+    expect(capDrops.map((event) => event.subject)).toEqual([
+      "personas[4] (Extra Persona 2)",
+      "personas[5] (Extra Persona 3)",
+    ]);
+  });
+
+  it("recorded fixture returning 3 personas → unchanged, zero persona_cap drop events", async () => {
+    const outcome = await runKbStageA(kbInput(), {
+      adapter: scriptedAdapter(recordedStageAResponses()),
+      clock: fixedClock,
+    });
+
+    if (!outcome.ok) {
+      throw new Error(`expected ok, got ${outcome.reason}: ${outcome.detail}`);
+    }
+    expect(outcome.graph.personas).toHaveLength(3);
+    expect(outcome.dropped.filter((event) => event.reason === "persona_cap")).toHaveLength(0);
+  });
+
+  it("the pipeline's generate caps the 6-persona response before the graph is stored", async () => {
+    const store = new MemoryMapStore();
+    const pipeline = makePipeline(store, {
+      adapter: scriptedAdapter([recordedEntityResponse(), recordedPersonasEnvelope(sixPersonas())]),
+    });
+    const outcome = expectOk(await pipeline.generate(SHOP));
+    expect(outcome.map.personas).toHaveLength(4);
+    expect(() => MarketingGraphSchema.parse(outcome.map)).not.toThrow();
+  });
+});
+

@@ -401,6 +401,12 @@ export interface PersonasPromptInput {
   valueProposition: string;
   competitorNames: string[];
   evidence: string;
+  /**
+   * The KB path sets this (KB_PERSONA_CAP): the user prompt then states
+   * the exact-3-or-4 rule on top of the system prompt's MECE guidance.
+   * Unset on the crawl path, whose prompt is unchanged.
+   */
+  personaCap?: number;
 }
 
 export function buildPersonasUserPrompt(input: PersonasPromptInput): string {
@@ -410,6 +416,9 @@ export function buildPersonasUserPrompt(input: PersonasPromptInput): string {
     input.competitorNames.length > 0
       ? `Resolved competitor set: ${input.competitorNames.join(", ")}.`
       : "No competitors were resolved from the site.",
+    input.personaCap !== undefined
+      ? `Persona cap: emit exactly 3 or ${input.personaCap} personas — personas beyond the first ${input.personaCap} are dropped.`
+      : "",
     "",
     "Evidence extracted from the brand's own website (the evidence registry — cite only these URLs):",
     input.evidence,
@@ -505,11 +514,58 @@ const KbModelingSchema = z.strictObject({
   intent_topics: z.array(RawIntentTopicSchema).max(30),
 });
 
+/** The KB path's persona ceiling (correction spec §4 T2): 3–4 MECE personas. */
+export const KB_PERSONA_CAP = 4;
+
 export function parseKbPersonasModeling(
   text: string,
   registry: ReadonlySet<string>,
 ): PersonasModelingParse {
-  return personasFromEnvelope(parseEnvelope(text, KbModelingSchema), registry);
+  const parsed = personasFromEnvelope(parseEnvelope(text, KbModelingSchema), registry);
+  const personas = enforceKbPersonaCap(parsed.personas, parsed.dropped);
+  return { personas, intent_topics: parsed.intent_topics, dropped: parsed.dropped };
+}
+
+/** Counts the traits of one persona that cite evidence rather than flagging an assumption. */
+function citedTraitCount(persona: ModeledPersona): number {
+  const traits: Trait[] = [
+    persona.demographics,
+    ...persona.core_frustrations,
+    ...persona.cognitive_biases,
+    ...persona.decision_triggers,
+    persona.ai_language_fingerprint,
+    ...persona.scenarios.map((scenario) => scenario.description),
+  ];
+  return traits.filter((trait) => !trait.assumption && trait.evidence_urls.length > 0).length;
+}
+
+/**
+ * The KB path's 3–4 persona cap: when more than KB_PERSONA_CAP personas
+ * survive evidence validation, the ones with the most evidence-cited
+ * traits win (ties break in model order — stable, explicit index
+ * comparison) and each removed persona becomes a typed persona_cap drop
+ * event. The crawl path never runs this — its 10-persona envelope stays
+ * as the v1 engine shaped it.
+ */
+function enforceKbPersonaCap(personas: ModeledPersona[], dropped: StageADropEvent[]): ModeledPersona[] {
+  if (personas.length <= KB_PERSONA_CAP) {
+    return personas;
+  }
+  const ranked = personas
+    .map((persona, index) => ({ index, cited: citedTraitCount(persona) }))
+    .sort((a, b) => b.cited - a.cited || a.index - b.index)
+    .slice(0, KB_PERSONA_CAP);
+  const kept = new Set(ranked.map((entry) => entry.index));
+  for (const [index, persona] of personas.entries()) {
+    if (!kept.has(index)) {
+      dropped.push({
+        subject: `personas[${index}] (${persona.archetype})`,
+        reason: "persona_cap",
+        detail: `the 3-4 persona cap keeps the ${KB_PERSONA_CAP} personas with the most evidence-cited traits; this persona ranked below the cut`,
+      });
+    }
+  }
+  return personas.filter((_, index) => kept.has(index));
 }
 
 function personasFromEnvelope(
