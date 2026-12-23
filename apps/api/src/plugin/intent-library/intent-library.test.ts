@@ -20,6 +20,8 @@ import { IntentLibraryRecordV3Schema, type IntentLibraryRecordV3 } from "@intent
 
 import { MarketingMapPipeline, type BrandKnowledgeReader, type MarketingMapPipelineDeps } from "../marketing-map/pipeline.js";
 import type { MarketingMapEntry, MarketingMapStore } from "../marketing-map/store.js";
+import { SiteIntentPipeline } from "../site-intent/pipeline.js";
+import { DrizzleSiteIntentStore } from "../site-intent/store.js";
 import {
   RECORDED_ABOUT_URL,
   RECORDED_FAQ_URL,
@@ -948,5 +950,252 @@ describe("FIX-1 — failed generation jobs report failed, never complete", () =>
     for (const step of job.steps) {
       expect(step.detail ?? "").not.toContain("not implemented yet");
     }
+  });
+});
+
+describe("FIX-2 — regeneration preserves what the draft does not own, retires dropped intents", () => {
+  /** The recorded expansion's first rv-daily-pain intent — deterministic. */
+  const FRIDGE_INTENT = "how long a power station runs a 12v fridge overnight";
+
+  /** A second generation over the same store with a mutated expansion fixture. */
+  function secondPipeline(harness: TestHarness, mutation?: Parameters<typeof recordedLibraryAdapter>[0]): IntentLibraryPipeline {
+    return new IntentLibraryPipeline({
+      mapPipeline: harness.mapPipeline,
+      readBrandKnowledge: async () => KB,
+      readProductInventory: async () => INVENTORY,
+      store: harness.store,
+      adapter: recordedLibraryAdapter(mutation),
+      clock: fixedClock,
+      runDemandEnrichment: recordedDemandEnrichment(),
+    });
+  }
+
+  /** Generation 1 with working T4, then a real site-intent match synced back. */
+  async function generateAndSyncMatch(harness: TestHarness): Promise<void> {
+    const first = await harness.pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const job = await settled(harness.pipeline, first.job.job_id);
+    expect(job.status).toBe("complete");
+
+    const siteIntent = new SiteIntentPipeline({
+      store: new DrizzleSiteIntentStore(harness.db),
+      readMarketingMap: (shopId) => harness.mapStore.current(shopId),
+      readInventory: async () => INVENTORY,
+      readLibraryRecords: () => harness.store.currentRecords(SHOP),
+      clock: fixedClock,
+    });
+    const match = await siteIntent.run(SHOP, "deterministic");
+    expect(match.ok).toBe(true);
+    if (!match.ok) return;
+    await harness.pipeline.syncLandingUrls(SHOP, match.run);
+  }
+
+  it("a regenerated pain_point keeps the record's landing_urls, demand and priority", async () => {
+    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    await generateAndSyncMatch(harness);
+
+    // The site-intent match must have landed at least one record — the
+    // matched one is the target whose preservation we assert.
+    const matched = (await harness.pipeline.current(SHOP)).filter(
+      (record) => record.landing_urls.length > 0,
+    );
+    expect(matched.length).toBeGreaterThan(0);
+    const target = matched[0]!;
+    // The recorded T4 table answers some keywords no_data — either honest
+    // state is carry-forward material; what matters is it survives intact.
+    expect(["measured", "no_data"]).toContain(target.demand.status);
+    // The recorded void-rate ladder is empty, so the priority may be
+    // unscored — what matters is that the block survives unchanged.
+    expect(target.priority.status).toBe("unscored");
+
+    // KB change → the intent's pain_point changes in the regeneration.
+    const newPainPoint = `${target.pain_point} — recorded KB updated the numbers`;
+    const second = secondPipeline(harness, {
+      mutation: { kind: "rewrite_pain_point", intent_name: target.intent_name, pain_point: newPainPoint },
+    });
+    const start = await second.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    const job = await settled(second, start.job.job_id);
+    expect(job.status).toBe("complete");
+    expect(job.steps.find((step) => step.step === "intent_expansion")).toMatchObject({
+      detail: expect.stringContaining("1 version(s) written"),
+    });
+
+    const after = await harness.pipeline.record(SHOP, target.intent_id);
+    expect(after).not.toBeNull();
+    // T3-owned content changed → the new version carries it.
+    expect(after!.pain_point).toBe(newPainPoint);
+    expect(after!.intent_version).toBe(target.intent_version + 1);
+    // …and everything the draft does not own survived intact.
+    expect(after!.landing_urls).toEqual(target.landing_urls);
+    expect(after!.demand).toEqual(target.demand);
+    expect(after!.priority).toEqual(target.priority);
+    expect(after!.visibility_pct).toBe(target.visibility_pct);
+    expect(after!.measurement_status).toBe(target.measurement_status);
+    // The regeneration write is the newest audit entry (T5 had nothing to
+    // change — the carried prompts are the live ones).
+    const audit = await harness.pipeline.audit(SHOP, target.intent_id);
+    expect(audit[0]!.changeSource).toBe("regeneration");
+    expect(audit[0]!.fromVersion).toBe(target.intent_version);
+  });
+
+  it("changed demand.keywords reset demand, then T4 re-measures it in the same job", async () => {
+    const harness = makeHarness({ runDemandEnrichment: recordedDemandEnrichment() });
+    await generateAndSyncMatch(harness);
+
+    const target = (await harness.pipeline.current(SHOP)).find(
+      (record) => record.intent_name === FRIDGE_INTENT,
+    );
+    expect(target).toBeDefined();
+    const oldKeywordCount = target!.demand.keywords.length;
+
+    // Drop one keyword → the old measurement no longer matches the set.
+    const second = secondPipeline(harness, {
+      mutation: { kind: "rewrite_keywords", intent_name: FRIDGE_INTENT, demand_keywords: ["12v fridge power station runtime"] },
+    });
+    const start = await second.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    const job = await settled(second, start.job.job_id);
+    expect(job.status).toBe("complete");
+
+    const after = await harness.pipeline.record(SHOP, target!.intent_id);
+    expect(after).not.toBeNull();
+    // T4 re-measured in the same job: the recorded table answers the one
+    // remaining keyword with a measured row.
+    expect(after!.demand.status).toBe("measured");
+    expect(after!.demand.keywords).toEqual(["12v fridge power station runtime"]);
+    expect(after!.demand.monthly_search_volume).toBe(1500);
+    expect(after!.demand.enrichment_run_id).toBe("kenr_recorded_t4");
+    // The audit proves the sequence inside job 2: regeneration wrote the
+    // not_requested version first, the demand re-measure built on it.
+    const audit = await harness.pipeline.audit(SHOP, target!.intent_id);
+    expect(audit[0]!.changeSource).toBe("demand_enrichment");
+    const regenEntry = audit.find((entry) => entry.changeSource === "regeneration");
+    expect(regenEntry).toBeDefined();
+    expect(audit[0]!.fromVersion).toBe(regenEntry!.toVersion);
+    // Landing urls and the priority (re-derived from the new measurement)
+    // still came through the regeneration.
+    expect(after!.landing_urls).toEqual(target!.landing_urls);
+    expect(after!.priority.volume_tier).not.toBeNull();
+    expect(oldKeywordCount).toBeGreaterThan(after!.demand.keywords.length);
+  });
+
+  it("a missing intent is retired; a merchant-edited one goes stale, not retired", async () => {
+    const harness = makeHarness();
+    const first = await harness.pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    await settled(harness.pipeline, first.job.job_id);
+
+    const before = await harness.pipeline.current(SHOP);
+    const plainTarget = before.find((record) => record.merchant_edited === false)!;
+    const editedTarget = before[1]!;
+    const edited = await harness.pipeline.patch(SHOP, editedTarget.intent_id, {
+      pain_point: "merchant reworded pain point",
+    });
+    expect(edited.ok).toBe(true);
+    // Version baselines as they stand when the second generation starts —
+    // the patch and job 1's T5 write both already count.
+    const baseline = await harness.pipeline.current(SHOP);
+    const plainBase = baseline.find((record) => record.intent_id === plainTarget.intent_id)!;
+    const editedBase = baseline.find((record) => record.intent_id === editedTarget.intent_id)!;
+
+    // The second generation produces neither intent anymore.
+    const drop = {
+      mutation: {
+        kind: "drop_intents" as const,
+        intent_names: [plainTarget.intent_name, editedTarget.intent_name],
+      },
+    };
+    const second = secondPipeline(harness, drop);
+    const start = await second.start(SHOP);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+    const job = await settled(second, start.job.job_id);
+    expect(job.status).toBe("complete");
+    expect(job.steps.find((step) => step.step === "intent_expansion")).toMatchObject({
+      detail: expect.stringContaining("2 retired"),
+    });
+
+    // The plain record: retired, content kept as history.
+    const retired = await harness.pipeline.record(SHOP, plainTarget.intent_id);
+    expect(retired).toMatchObject({
+      review_status: "retired",
+      merchant_edited: false,
+      intent_name: plainTarget.intent_name,
+    });
+    expect(retired!.stale).toBeUndefined();
+    const retiredAudit = await harness.pipeline.audit(SHOP, plainTarget.intent_id);
+    const retiredEntry = retiredAudit.find((entry) => entry.changeSource === "regeneration_retired");
+    expect(retiredEntry).toMatchObject({ fromVersion: plainBase.intent_version });
+
+    // The merchant-edited record: never auto-retired — stale, merchant decides.
+    const stale = await harness.pipeline.record(SHOP, editedTarget.intent_id);
+    expect(stale).toMatchObject({
+      stale: true,
+      merchant_edited: true,
+      review_status: "draft",
+      pain_point: "merchant reworded pain point",
+    });
+    expect(stale!.review_status).not.toBe("retired");
+    const staleAudit = await harness.pipeline.audit(SHOP, editedTarget.intent_id);
+    const staleEntry = staleAudit.find((entry) => entry.changeSource === "regeneration_retired");
+    expect(staleEntry).toMatchObject({ fromVersion: editedBase.intent_version });
+
+    // The state job 3 must not churn.
+    const afterJob2 = await harness.pipeline.current(SHOP);
+    const retiredAt = afterJob2.find((r) => r.intent_id === plainTarget.intent_id)!.intent_version;
+    const staleAt = afterJob2.find((r) => r.intent_id === editedTarget.intent_id)!.intent_version;
+
+    // A replay that still misses both writes nothing — no version churn.
+    const third = secondPipeline(harness, drop);
+    const start3 = await third.start(SHOP);
+    expect(start3.ok).toBe(true);
+    if (!start3.ok) return;
+    const job3 = await settled(third, start3.job.job_id);
+    expect(job3.status).toBe("complete");
+    expect(job3.records_written).toBe(0);
+    const settledRecords = await harness.pipeline.current(SHOP);
+    expect(settledRecords.find((r) => r.intent_id === plainTarget.intent_id)!.intent_version).toBe(
+      retiredAt,
+    );
+    expect(settledRecords.find((r) => r.intent_id === editedTarget.intent_id)!.intent_version).toBe(
+      staleAt,
+    );
+  });
+
+  it("the list route hides retired records by default; ?review_status=retired lists them; facets count them", async () => {
+    const harness = makeHarness();
+    const first = await harness.pipeline.start(SHOP);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    await settled(harness.pipeline, first.job.job_id);
+    const before = await harness.pipeline.current(SHOP);
+    const target = before[0]!;
+    const patched = await harness.pipeline.patch(SHOP, target.intent_id, { review_status: "retired" });
+    expect(patched.ok).toBe(true);
+
+    const app = makeApp(harness);
+    const all = await app.inject({ method: "GET", url: `/v1/plugin/intent-library?shop_id=${SHOP}` });
+    const allBody = all.json() as ListBody;
+    expect(allBody.count).toBe(before.length - 1);
+    expect(
+      allBody.records.some((record) => (record as { intent_id: string }).intent_id === target.intent_id),
+    ).toBe(false);
+    // Facets describe the whole library — the retired record counts.
+    expect(allBody.facet_counts.review_status.retired).toBe(1);
+
+    const retired = await app.inject({
+      method: "GET",
+      url: `/v1/plugin/intent-library?shop_id=${SHOP}&review_status=retired`,
+    });
+    const retiredBody = retired.json() as ListBody;
+    expect(retiredBody.count).toBe(1);
+    expect(
+      (retiredBody.records[0] as { intent_id: string }).intent_id,
+    ).toBe(target.intent_id);
   });
 });

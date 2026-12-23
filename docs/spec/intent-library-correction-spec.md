@@ -204,3 +204,27 @@ Implement §3. No other package changes. **Acceptance:** schema + JSON Schema + 
 3. Buyer Intent Report, Marketing Map, Product Landing Pages and Site Audit all read the same intent records (same `intent_id` + version everywhere).
 4. Fixtures are reachable only in fixtures mode and are labeled.
 5. All checks green; golden exports stable.
+
+## 7. Spec amendments
+
+### 2026-12-23 — FIX-2: regeneration preserves non-draft surface; dropped intents retire
+
+Amends §4 T3 (and the field table's `review_status` row in §3):
+
+- **Ownership boundary.** A regeneration merge writes the T3-owned surface
+  (`intent_name`, `pain_point`, buyer stage, category, persona/scenario anchors,
+  `evidence_urls`, `demand.keywords`, fit score, confidence, `angle`,
+  `recommended_cta`) and carries forward everything the T3 draft does not own:
+  `landing_urls` (site-intent match), `prompts` + `recommended_content.required_proof`
+  (T5-owned), and `demand`, `priority` and the visibility measurement fields. A changed
+  `demand.keywords` set orphans the old measurement — `demand` and `priority` reset to
+  the unmeasured state and T4 re-measures them in the same job.
+- **Retirement.** A stored current record whose intent a regeneration neither produced
+  nor re-associated stops being current: a plain record gets a new version with
+  `review_status: "retired"` (audit `change_source: "regeneration_retired"`); a
+  merchant-edited record is never retired automatically — it gets the new optional v3
+  field `stale: true` and the merchant decides. Already-retired/stale records are left
+  untouched by later replays.
+- **Reads.** `GET /v1/plugin/intent-library` excludes retired records by default;
+  `?review_status=retired` lists them. Facet counts keep covering the whole library,
+  retired records included. The landing-urls write-back skips retired records.
