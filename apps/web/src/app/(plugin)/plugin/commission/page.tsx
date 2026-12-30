@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { DataModeHeader } from "../../../(dashboard)/pipeline/components/data-mode-header";
 import { ErrorPanel, LoadingPanel } from "../../../(dashboard)/components/panels";
 import { getPluginClient } from "../../../../lib/plugin/endpoint";
+import { useT } from "../../../../lib/plugin/i18n/locale";
 import { loadPlugin } from "../../../../lib/plugin/load";
 import { BlindSpotFooter } from "../components/red-lines";
 import { CommissionPanels } from "../components/commission-panels";
@@ -20,15 +21,16 @@ function loadCommission(shopId: string) {
 }
 
 export default function CommissionPage() {
+  const t = useT();
   const loader = useCallback((shopId: string) => loadCommission(shopId), []);
   const { binding, result } = usePluginPage(loader);
 
   return (
     <>
-      <h1>Commission — orders &amp; commission</h1>
+      <h1>{t.commission.title}</h1>
       {result?.ok ? <DataModeHeader dataMode={result.data.dataMode} /> : null}
       {binding === null || result === null ? (
-        <LoadingPanel label="the commission ledger" />
+        <LoadingPanel label={t.commission.title} />
       ) : !result.ok ? (
         <ErrorPanel message={result.error.message} />
       ) : (
@@ -36,10 +38,7 @@ export default function CommissionPage() {
       )}
 
       <BlindSpotFooter
-        items={[
-          "Commission totals cover attributed orders only — orders without an attribution basis are never billed.",
-          "Order dates and order totals are demo values labeled simulated; only billed commission amounts are measured.",
-        ]}
+        items={t.blindSpots.commission}
       />
     </>
   );
