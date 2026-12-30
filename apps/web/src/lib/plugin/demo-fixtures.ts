@@ -74,7 +74,6 @@ export interface BillingPlanState {
   note: string;
   summary: string;
   track_a_rate_band: { min: number; max: number };
-  track_a_totals: { gross: number; refunds: number; net: number };
 }
 
 /**
@@ -104,18 +103,6 @@ export const BILLING_PLAN: BillingPlanState = {
   summary:
     "Track A (order-attribution commission) bills per attributed order in the locked 5–20% band once partner channels are live — see Commission for the per-order ledger. Track B (ad-optimization effect fee) stays a Phase II gray release; it bills only verified, baseline-validated improvements.",
   track_a_rate_band: { min: 0.05, max: 0.2 },
-  track_a_totals: { gross: 38.63, refunds: -19.31, net: 19.32 },
-};
-
-/** Demo values for Commission's §2.5 columns the ledger payload lacks. */
-export interface CommissionDemoColumns {
-  orderDates: Record<string, string>;
-  orderTotals: Record<string, number>;
-}
-
-export const COMMISSION_DEMO_COLUMNS: CommissionDemoColumns = {
-  orderDates: { "#1001": "2026-11-18", "#1002": "2026-11-20", "#1003": "2026-11-21", "#1004": "2026-11-22" },
-  orderTotals: { "#1001": 899.0, "#1002": 499.0, "#1003": 649.0, "#1004": 99.9 },
 };
 
 /** §2.2 Agentic Store Summary — llms.txt / structured-layer status. */

@@ -185,6 +185,8 @@ export interface CommissionEntryAmount {
 export interface PerOrderReconciliation {
   order_id: string;
   order_number: string;
+  ordered_at: string | null;
+  order_total: number | null;
   gross_commission: number;
   refund_offsets: number;
   net_commission: number;
