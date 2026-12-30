@@ -56,7 +56,26 @@ const en = {
     plan: "Plan",
     settings: "Settings",
     marketingMap: "Marketing Map",
-    appSuffix: "Shopify plugin",
+    appSuffix: "Growth plugin",
+  },
+
+  subNav: {
+    brandKnowledge: "Brand Knowledge",
+    marketingMap: "Marketing Map",
+    intents: "Buyer Intents",
+    products: "Products & SKUs",
+    attribution: "Attribution",
+    siteAudit: "Site Audit",
+    readiness: "Intent Readiness",
+    adOptimization: "Ad Optimization",
+    aiInsights: "AI Insights",
+    performanceBilling: "Performance Billing",
+    replays: "Intent → Page",
+    channels: "Channels",
+    affiliateVisit: "Affiliate Visits",
+    integrations: "Integrations",
+    billing: "Billing",
+    uninstall: "Uninstall & data",
   },
 
   overview: {
@@ -65,6 +84,7 @@ const en = {
       "Your store's agentic state at a glance: what needs attention today, how AI engines see the store, and how healthy the intent system is.",
     alert: {
       title: "Today's Alert",
+      more: (count: number) => `Show ${count} more alerts`,
       calmTitle: "All clear",
       calmBody: "Nothing needs your attention today: no pending reviews, no measurement gaps, no billing surprises.",
       alertTitle: "Needs attention",
@@ -137,6 +157,7 @@ const en = {
       trafficOpen: "Open Intent Traffic",
       insightsTitle: "AI insights",
       insightsTrackLabel: "Track A — performance improvement",
+      insightsOpen: "Open AI Insights",
       insightsEmpty: "No measured performance improvement yet.",
       insightsEmptyHint:
         "Ad-optimization effects appear here once a baseline-verified measurement exists — never before.",
@@ -255,6 +276,7 @@ const en = {
       rankLabel: "Market rank",
       rankValue: (rank: number, total: number) => `No. ${rank} / ${total} brands`,
       competitorsLabel: "Monitored competitors",
+      leading: "In the lead",
       gapLabel: "Gap to No.1",
       sentimentLabel: "AI sentiment",
       promptsLabel: "Tracked prompts",
@@ -467,6 +489,7 @@ const en = {
       "Match the Marketing Map's search intents with the product landing pages from the site inventory. Each match carries its evidence rationale; intents with no matching page are reported as an optimization gap, never forced.",
     matchedPages: "Matched landing pages",
     matchedBadge: "matched",
+    whyMatched: "Why it matched",
     unmatchedBadge: "no matching page",
     unmatchedTitle: "Intents with no matching page",
     unmatchedSummary: (n: number) =>
@@ -534,6 +557,7 @@ const en = {
         hint: "Run site research to crawl the store and inventory its product landing pages.",
         why: "Nothing is listed before a crawl has actually run — an empty list here means not-yet-researched, never zero products.",
       },
+      evidenceCount: (count: number) => `${count} signals`,
       headers: { url: "Page", title: "Title", classification: "Classification", evidence: "Evidence" },
       platformLabel: "Platform",
       versionLabel: (version: number) => `Run v${version}`,
@@ -603,6 +627,8 @@ const en = {
       "Where your intent system stands and what to fix next — every recommendation names the intent unit it concerns, and readiness is a heuristic, never a performance guarantee.",
     hub: {
       cards: {
+        adOptimization: "What ad platforms report against what your order ledger shows, with the campaigns that lose money.",
+        aiInsights: "A revenue leak, an intent drop-off, and a search gap, each with its numbers and next step.",
         readiness: {
           title: "Intent Readiness",
           desc: "The Landing Page Audit list — score ring, status, and uplift per intent — plus the P0/P1/P2 fixes that name intent units.",
@@ -1031,7 +1057,16 @@ const en = {
   adOptimization: {
     title: "Ad Optimization",
     intro:
-      "Ad diagnosis, Conversions API feedback, and one-click budget actions arrive in Phase II, once merchant-authorized ad accounts connect through Nango (nango.proxy()). Nothing here is enabled yet — and nothing pretends to be.",
+      "Compare what ad platforms report with what your order ledger shows, and see which campaigns to change. Connecting an ad account is optional and arrives in Phase II.",
+    stats: { spend: "ad spend, 28 days", reported: "ROAS the platforms report", ledger: "ROAS in your order ledger", atRisk: "spend on losing campaigns" },
+    table: {
+      note: "A campaign loses money when the ledger returns less than was spent, whatever the platform reports.",
+      campaign: "Campaign", spend: "Spend", reported: "Reported ROAS", ledger: "Ledger ROAS", verdict: "Diagnosis", proposal: "Proposed change",
+    },
+    verdict: { false_profit: "False profit", underreported: "Underreported", aligned: "Profitable" },
+    proposal: { false_profit: "Pause campaign", underreported: "Raise budget 20%", aligned: "Keep as is" },
+    proposalNote: "Preview only. Applying a change needs a connected ad account and a separate write permission.",
+    capiTable: { event: "Event", sent: "Sent", matched: "Match rate" },
     roas: {
       title: "Channel ROAS alignment",
       badge: "Phase II — needs ad spend via Nango",
@@ -1052,19 +1087,47 @@ const en = {
   aiInsights: {
     title: "AI Insights",
     intro:
-      "Three plain-language diagnoses per week — a revenue leak, an intent drop-off, or a search gap — each with its data window and, in Phase II, an executable action behind it.",
-    weekly: {
-      title: "This week's diagnoses",
-      badge: "Phase II — ai_insights not populated yet",
-      body: "Weekly diagnostics start once the diagnosis job runs over measured attribution data. When they arrive, each insight carries its generation time, data window, and the exact campaign payload the action button would apply.",
+      "Up to three plain-language diagnoses from your own store data: a revenue leak, an intent drop-off, and a search gap. Each one shows its numbers and its next step.",
+    ruleBased: "rule-based",
+    nextStep: "Next step:",
+    window: (start: string, end: string) => `Orders from ${start} to ${end}`,
+    windowMonitoring: "From the latest visibility run",
+    windowUnknown: "Data window not recorded",
+    empty: {
+      title: "Nothing to diagnose yet",
+      hint: "No refunds, no traffic without orders, and no large visibility gap in your data.",
+      why: "Diagnoses need attributed orders, affiliate visits, or a completed visibility run. They appear as soon as one of the rules finds something.",
+    },
+    cards: {
+      revenue_leak: {
+        title: "Revenue leak",
+        body: (intent: string, refunded: string, gross: string) =>
+          `Buyers who came for “${intent}” were refunded ${refunded} of ${gross} in sales — the largest refund total of any intent.`,
+        next: "Compare what the landing page promises with the refund reasons in Shopify.",
+        action: "Open Commission",
+      },
+      intent_dropoff: {
+        title: "Intent drop-off",
+        body: (intent: string, visits: number) =>
+          `${visits} partner visits landed on “${intent}” and none became an order.`,
+        next: "Check that the page answers this intent, and that price and shipping show before checkout.",
+        action: "Open Affiliate Visits",
+      },
+      search_gap: {
+        title: "Search gap",
+        body: (intent: string, tier: string, visibility: number, gap: number) =>
+          `“${intent}” has ${tier} estimated demand, but your brand appears in only ${visibility}% of the AI answers checked — a ${gap}% gap.`,
+        next: "Publish the proof this intent asks for, then measure visibility again.",
+        action: "Open the intent",
+      },
     },
   },
 
   simLabels: {
     platformDistribution: "platform distribution",
     trend: "trend",
-    demoDates: "demo dates",
-    demoTotals: "demo totals",
+    adCampaigns: "ad campaigns",
+    capiEvents: "conversion events",
     cadence: "cadence state",
     skuMappings: "SKU mappings (fixture)",
     channelState: "channel state",
@@ -1108,7 +1171,7 @@ const en = {
     ],
     commission: [
       "Commission totals cover attributed orders only — orders without an attribution basis are never billed.",
-      "Order dates and order totals are demo values labeled simulated; only billed commission amounts are measured.",
+      "Order dates and totals come from the order ledger; an order missing from it shows not measured.",
     ],
     intents: [
       "Visibility is measured only for intents with active monitoring — a unit shows not_measured until its monitoring runs.",
@@ -1151,11 +1214,11 @@ const en = {
       "Data deletion requests beyond uninstall follow the privacy paths in the plugin's privacy pages.",
     ],
     adOptimization: [
-      "No ad-spend data exists in Phase I — all three blocks stay explicitly disabled rather than simulated.",
+      "Live stores show no ad figures until an ad account is connected. The campaigns here appear only in the demo store.",
       "The upgrade card lives on the Attribution page; connecting is optional, never forced.",
     ],
     aiInsights: [
-      "No LLM diagnostics exist yet in Phase I — this page shows the honest empty state instead of canned advice.",
+      "Diagnoses come from fixed rules over your store data, not from a language model.",
       "Insight generation never fabricates measurements; every insight cites its data window and source labels.",
     ],
     aiTraffic: [
@@ -1216,7 +1279,26 @@ export const zh: Dictionary = {
     plan: "方案",
     settings: "设置",
     marketingMap: "营销地图",
-    appSuffix: "Shopify 插件",
+    appSuffix: "增长插件",
+  },
+
+  subNav: {
+    brandKnowledge: "品牌知识库",
+    marketingMap: "营销地图",
+    intents: "买家意图",
+    products: "商品与 SKU",
+    attribution: "意图归因",
+    siteAudit: "站点审计",
+    readiness: "意图就绪度",
+    adOptimization: "广告优化",
+    aiInsights: "AI 洞察",
+    performanceBilling: "效果计费",
+    replays: "意图 → 页面",
+    channels: "渠道",
+    affiliateVisit: "联盟访问",
+    integrations: "集成",
+    billing: "账单",
+    uninstall: "卸载与数据",
   },
 
   overview: {
@@ -1224,6 +1306,7 @@ export const zh: Dictionary = {
     subtitle: "店铺的 AI 就绪状态一览：今天要处理什么、AI 引擎如何看你的店、意图系统是否健康。",
     alert: {
       title: "今日提醒",
+      more: (count: number) => `再显示 ${count} 条提醒`,
       calmTitle: "一切正常",
       calmBody: "今天没有需要处理的事项：无待审核、无测量缺口、无账单异常。",
       alertTitle: "需要关注",
@@ -1294,6 +1377,7 @@ export const zh: Dictionary = {
       trafficOpen: "进入意图流量",
       insightsTitle: "AI 洞察",
       insightsTrackLabel: "A 轨——效果提升",
+      insightsOpen: "打开 AI 洞察",
       insightsEmpty: "暂无已实测的效果提升。",
       insightsEmptyHint: "广告优化效果在基线验证的测量出现后才会显示——绝不提前。",
       affiliateTitle: "联盟订单",
@@ -1411,6 +1495,7 @@ export const zh: Dictionary = {
       rankLabel: "全市场排名",
       rankValue: (rank: number, total: number) => `第 ${rank} 名 / 共 ${total} 个品牌`,
       competitorsLabel: "监测竞品数",
+      leading: "领先",
       gapLabel: "距首位差距",
       sentimentLabel: "AI 好感度",
       promptsLabel: "追踪 Prompt 数",
@@ -1618,6 +1703,7 @@ export const zh: Dictionary = {
       "将营销地图的搜索意图与站点盘点中的商品落地页关联。每次匹配都附带证据依据；没有匹配页面的意图会作为优化缺口如实报告，绝不强行匹配。",
     matchedPages: "匹配到的落地页",
     matchedBadge: "已匹配",
+    whyMatched: "匹配依据",
     unmatchedBadge: "暂无匹配页面",
     unmatchedTitle: "尚无匹配页面的意图",
     unmatchedSummary: (n: number) =>
@@ -1682,6 +1768,7 @@ export const zh: Dictionary = {
         hint: "运行站点研究，抓取店铺并盘点其商品落地页。",
         why: "抓取真正运行之前，这里不会列出任何内容——列表为空只表示尚未研究，绝不表示商品数为零。",
       },
+      evidenceCount: (count: number) => `${count} 条信号`,
       headers: { url: "页面", title: "标题", classification: "分类", evidence: "证据" },
       platformLabel: "平台",
       versionLabel: (version: number) => `第 ${version} 次运行`,
@@ -1750,6 +1837,8 @@ export const zh: Dictionary = {
     intro: "意图系统的现状与下一步要修什么——每条建议都指名意图条目；就绪分是启发式，绝非效果保证。",
     hub: {
       cards: {
+        adOptimization: "对照广告平台自报数字与您的订单账本，找出亏损的广告系列。",
+        aiInsights: "收入漏点、意图流失与搜索缺口，各附数字与下一步。",
         readiness: {
           title: "意图就绪",
           desc: "落地页审计列表——每个意图的就绪分、状态与提升倍数——以及指名意图条目的 P0/P1/P2 修复建议。",
@@ -2167,7 +2256,16 @@ export const zh: Dictionary = {
 
   adOptimization: {
     title: "广告优化",
-    intro: "广告诊断、Conversions API 回传与一键预算操作将在第二阶段、商家授权的广告账户经 Nango（nango.proxy()）连通后到来。这里没有任何已启用的东西——也没有任何东西假装已启用。",
+    intro: "对照广告平台自报数字与您的订单账本，看清哪些广告系列需要调整。连接广告账户为可选项，将在第二阶段开放。",
+    stats: { spend: "广告花费（28 天）", reported: "平台自报 ROAS", ledger: "订单账本 ROAS", atRisk: "亏损系列花费" },
+    table: {
+      note: "只要账本回收低于花费，该系列就是亏损，无论平台如何自报。",
+      campaign: "广告系列", spend: "花费", reported: "自报 ROAS", ledger: "账本 ROAS", verdict: "诊断", proposal: "建议调整",
+    },
+    verdict: { false_profit: "假盈利", underreported: "被低报", aligned: "盈利" },
+    proposal: { false_profit: "暂停系列", underreported: "预算上调 20%", aligned: "保持不变" },
+    proposalNote: "仅预览。执行调整需连接广告账户并单独授予写权限。",
+    capiTable: { event: "事件", sent: "已发送", matched: "匹配率" },
     roas: {
       title: "渠道 ROAS 对齐",
       badge: "第二阶段——需经 Nango 的广告花费",
@@ -2187,19 +2285,46 @@ export const zh: Dictionary = {
 
   aiInsights: {
     title: "AI 洞察",
-    intro: "每周三条白话诊断——收入漏点、意图流失或搜索缺口——各带数据窗口，第二阶段起每条背后有可执行动作。",
-    weekly: {
-      title: "本周诊断",
-      badge: "第二阶段——ai_insights 尚未生成",
-      body: "诊断任务在实测归因数据上运行后，每周诊断开始生成。届时每条洞察都带生成时间、数据窗口，以及执行按钮将应用的确切 campaign 参数。",
+    intro: "基于您店铺自身数据的最多三条白话诊断：收入漏点、意图流失与搜索缺口。每条都列出数字与下一步。",
+    ruleBased: "规则生成",
+    nextStep: "下一步：",
+    window: (start: string, end: string) => `订单区间 ${start} 至 ${end}`,
+    windowMonitoring: "来自最近一次可见度监测",
+    windowUnknown: "未记录数据窗口",
+    empty: {
+      title: "暂无可诊断内容",
+      hint: "您的数据中没有退款、没有零成交流量，也没有明显的可见度缺口。",
+      why: "诊断需要归因订单、联盟访问或一次已完成的可见度监测。任一规则命中后即会显示。",
+    },
+    cards: {
+      revenue_leak: {
+        title: "收入漏点",
+        body: (intent: string, refunded: string, gross: string) =>
+          `因“${intent}”而来的买家在 ${gross} 销售额中退款 ${refunded}——为所有意图中最高。`,
+        next: "对照落地页承诺与 Shopify 中的退款原因。",
+        action: "打开佣金页",
+      },
+      intent_dropoff: {
+        title: "意图流失",
+        body: (intent: string, visits: number) => `${visits} 次伙伴访问落在“${intent}”，但没有一笔成交。`,
+        next: "检查页面是否回答了该意图，以及结账前是否显示价格与运费。",
+        action: "打开联盟访问",
+      },
+      search_gap: {
+        title: "搜索缺口",
+        body: (intent: string, tier: string, visibility: number, gap: number) =>
+          `“${intent}”的估计需求为 ${({ low: "低", medium: "中", high: "高" } as Record<string, string>)[tier] ?? tier}，但您的品牌只出现在 ${visibility}% 的受测 AI 回答中——缺口 ${gap}%。`,
+        next: "发布该意图所需的证据内容，然后重新测量可见度。",
+        action: "打开该意图",
+      },
     },
   },
 
   simLabels: {
     platformDistribution: "平台分布",
     trend: "趋势",
-    demoDates: "演示日期",
-    demoTotals: "演示金额",
+    adCampaigns: "广告系列",
+    capiEvents: "转化事件",
     cadence: "节奏状态",
     skuMappings: "SKU 映射（固定数据）",
     channelState: "通道状态",
@@ -2243,7 +2368,7 @@ export const zh: Dictionary = {
     ],
     commission: [
       "佣金总额只覆盖归属订单——没有归因依据的订单绝不计费。",
-      "订单日期与金额是带模拟标记的演示值；只有计提佣金金额是实测。",
+      "订单日期与金额来自订单账本；账本中缺失的订单显示为未测量。",
     ],
     intents: [
       "可见率只对已开启监控的意图测量——条目在其监控运行前按 not_measured 展示。",
@@ -2286,11 +2411,11 @@ export const zh: Dictionary = {
       "卸载之外的数据删除请求走插件隐私页中的隐私路径。",
     ],
     adOptimization: [
-      "第一阶段没有广告花费数据——三个版块都显式停用而非模拟。",
+      "正式店铺在连接广告账户前不显示任何广告数字。此处的广告系列仅出现在演示店铺。",
       "升级卡片在意图归因页内；连接可选，绝不强制。",
     ],
     aiInsights: [
-      "第一阶段还没有 LLM 诊断——本页展示诚实的空态而非套话建议。",
+      "诊断由固定规则基于您的店铺数据得出，并非语言模型生成。",
       "洞察生成绝不编造测量；每条洞察都引用其数据窗口与来源标签。",
     ],
     aiTraffic: [
