@@ -24,7 +24,7 @@ const MEASURED: SiteAuditReport = {
       shop_id: "shop_demo",
       brand: "VoltWay",
       market: null,
-      round_label: "首次监控",
+      round_label: "First run",
       run_version: 1,
       window_start: "2026-11-29T00:00:00.000Z",
       window_end: "2026-11-29T12:00:00.000Z",
@@ -311,7 +311,7 @@ describe("SiteAuditView — §00–§11 measured report", () => {
     expect(out).toContain("Overall brand visibility");
     expect(out).toContain("50.0");
     expect(out).toContain("No. 1 / 3 brands");
-    expect(out).toContain("−0.0 pp");
+    expect(out).toContain("In the lead");
   });
 
   it("§00 cover names the market as explicitly unsourced, not invented", () => {
