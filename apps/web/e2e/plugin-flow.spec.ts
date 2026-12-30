@@ -564,9 +564,11 @@ test("hubs: audit and match render the library-style card grid", async ({ page }
 
   await page.goto("/plugin/audit");
   const auditCards = page.locator(".iv-module-grid .iv-link-card");
-  await expect(auditCards).toHaveCount(2);
+  await expect(auditCards).toHaveCount(4);
   await expect(auditCards.nth(0)).toContainText("Intent Readiness");
   await expect(auditCards.nth(1)).toContainText("Performance Billing");
+  await expect(auditCards.nth(2)).toContainText("Ad Optimization");
+  await expect(auditCards.nth(3)).toContainText("AI Insights");
   await expect(page.locator(".iv-card-cta").first()).toContainText("Open");
 
   await page.goto("/plugin/match");
