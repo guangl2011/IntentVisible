@@ -286,6 +286,8 @@ describe("commission ledger module", () => {
     expect(refunded).toEqual({
       order_id: "ord_1002",
       order_number: "#1002",
+      ordered_at: "2026-11-19T11:25:00Z",
+      order_total: 499,
       gross_commission: 49.9,
       refund_offsets: -49.9,
       net_commission: 0,
