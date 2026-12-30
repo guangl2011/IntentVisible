@@ -2524,3 +2524,138 @@ button.danger:disabled {
   font-size: 0.85rem;
 }
 
+
+/* --- Plugin frame: module pages in the sidebar, insight cards, fixes --- */
+.iv-sidebar-brand {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.iv-sidebar-suffix {
+  flex-basis: 100%;
+  padding-left: 28px;
+}
+
+.iv-subnav {
+  list-style: none;
+  margin: var(--iv-space-1) 0 var(--iv-space-2) 22px;
+  padding: 0 0 0 var(--iv-space-2);
+  border-left: 1px solid var(--iv-border);
+}
+
+.iv-subnav-link {
+  display: block;
+  padding: 5px var(--iv-space-2);
+  border-radius: 6px;
+  color: var(--iv-text-subdued);
+  font-size: 0.84rem;
+}
+
+.iv-subnav-link:hover {
+  color: var(--iv-text);
+  background: var(--iv-surface-sunk);
+  text-decoration: none;
+}
+
+.iv-subnav-link[aria-current="page"] {
+  color: var(--iv-brand);
+  font-weight: 600;
+}
+
+.iv-content .card,
+.iv-content .iv-card {
+  overflow-x: auto;
+}
+
+.iv-content .intent-head h3 {
+  margin: 0;
+}
+
+.iv-module-card .intent-head {
+  justify-content: flex-start;
+}
+
+.iv-content .source-label {
+  width: fit-content;
+}
+
+.iv-stack {
+  display: grid;
+  gap: var(--iv-space-4);
+}
+
+.iv-stat-card {
+  background: var(--iv-surface);
+  border: 1px solid var(--iv-border);
+}
+
+.iv-insight p {
+  margin: var(--iv-space-3) 0 0;
+  max-width: 72ch;
+  line-height: 1.5;
+}
+
+.iv-insight-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--iv-space-3);
+  margin-top: var(--iv-space-4);
+}
+
+.iv-more-alerts summary {
+  cursor: pointer;
+  padding: var(--iv-space-2) 0;
+  color: var(--iv-text-subdued);
+}
+
+@media (max-width: 900px) {
+  .iv-subnav {
+    display: none;
+  }
+
+  .iv-sidebar {
+    padding-inline: var(--iv-space-2);
+  }
+
+  .iv-logo-word {
+    display: none;
+  }
+
+  .iv-content {
+    padding-inline: var(--iv-space-4);
+  }
+}
+
+.iv-content td summary,
+.mm-match-rationale summary {
+  cursor: pointer;
+}
+
+.mm-match-score {
+  margin-left: var(--iv-space-2);
+}
+
+.iv-content .table {
+  overflow-wrap: break-word;
+}
+
+.iv-content .table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-intent-record {
+  background: var(--iv-surface);
+  border: 1px solid var(--iv-border);
+  border-radius: 8px;
+  padding: var(--iv-space-3);
+  font-size: 0.88rem;
+}
+
+@media (max-width: 900px) {
+  .iv-content .table {
+    display: block;
+    overflow-x: auto;
+  }
+}
