@@ -1,5 +1,6 @@
 "use client";
 
+import { intentLabel } from "../../../../lib/plugin/insights";
 import type { AuditPayload } from "../../../../lib/plugin/types";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { HeuristicBadge, SeverityBadge, usd } from "./badges";
@@ -63,7 +64,7 @@ export function ReadinessList({ payload }: { payload: AuditPayload }) {
           <tbody>
             {payload.readiness.per_intent.map((row) => (
               <tr key={row.intent_id}>
-                <td className="intent-id">{row.intent_id}</td>
+                <td>{intentLabel(row.intent_id)}</td>
                 <td>
                   <ScoreRing score={row.score} label={`${row.intent_id} readiness`} />
                 </td>
@@ -111,7 +112,7 @@ export function RecommendationsPanel({ payload }: { payload: AuditPayload }) {
       <ul className="recommendation-list">
         {payload.recommendations.map((rec) => (
           <li key={`${rec.intent_id}-${rec.recommendation}`}>
-            <SeverityBadge severity={rec.priority} /> <span className="intent-id">{rec.intent_id}</span> —{" "}
+            <SeverityBadge severity={rec.priority} /> <span>{intentLabel(rec.intent_id)}</span> —{" "}
             {rec.recommendation}
           </li>
         ))}

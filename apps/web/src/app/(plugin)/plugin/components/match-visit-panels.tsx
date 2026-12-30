@@ -1,5 +1,6 @@
 "use client";
 
+import { intentLabel } from "../../../../lib/plugin/insights";
 import Link from "next/link";
 
 import type { MatchPayload } from "../../../../lib/plugin/types";
@@ -45,13 +46,13 @@ export function AffiliateVisitsPanel({ payload }: { payload: MatchPayload }) {
                 <td>{visit.channel}</td>
                 <td>{visit.partner}</td>
                 <td className="mono">{visit.tracking_code}</td>
-                <td>{visit.landed_intent_id ?? <span className="muted">{t.affiliateVisit.visits.noIntentPage}</span>}</td>
+                <td>{visit.landed_intent_id === null ? <span className="muted">{t.affiliateVisit.visits.noIntentPage}</span> : intentLabel(visit.landed_intent_id)}</td>
                 <td>
                   {visit.order_number ?? (
                     <Link href="/plugin/attribution#channel-quality">{t.affiliateVisit.visits.noOrderYet}</Link>
                   )}
                 </td>
-                <td>{visit.landed_at.slice(0, 10)}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{visit.landed_at.slice(0, 10)}</td>
               </tr>
             ))}
           </tbody>

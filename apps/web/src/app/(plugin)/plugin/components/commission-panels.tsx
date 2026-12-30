@@ -1,11 +1,11 @@
 "use client";
 
+import { intentLabel } from "../../../../lib/plugin/insights";
 import { useMemo, useState } from "react";
 
 import type { CommissionLedgerPayload, PerOrderReconciliation } from "../../../../lib/plugin/types";
-import { COMMISSION_DEMO_COLUMNS } from "../../../../lib/plugin/demo-fixtures";
 import { usd } from "./badges";
-import { EmptyWithWhy, SimulatedLabel, SourceLabel } from "./red-lines";
+import { EmptyWithWhy, SourceLabel } from "./red-lines";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 
 /**
@@ -28,7 +28,7 @@ function orderAttribution(payload: CommissionLedgerPayload, orderId: string): st
   const entries = payload.entries.filter((entry) => entry.order_id === orderId);
   const first = entries[0];
   if (first === undefined) return "not_measured";
-  const parts = [first.intent_id ?? "no intent", first.channel, first.tracking_code ?? "no tracking code"];
+  const parts = [first.intent_id === null ? "no intent" : intentLabel(first.intent_id), first.channel, first.tracking_code ?? "no tracking code"];
   return parts.join(" · ");
 }
 
@@ -87,10 +87,10 @@ function commissionCsv(payload: CommissionLedgerPayload, rows: PerOrderReconcili
     const rate = orderRate(payload, row.order_id);
     const cells = [
       row.order_number,
-      COMMISSION_DEMO_COLUMNS.orderDates[row.order_number] ?? "not_measured",
+      row.ordered_at?.slice(0, 10) ?? "not_measured",
       orderBilledPeriod(payload, row.order_id) ?? "not_measured",
       orderAttribution(payload, row.order_id),
-      String(COMMISSION_DEMO_COLUMNS.orderTotals[row.order_number] ?? "not_measured"),
+      String(row.order_total ?? "not_measured"),
       rate === null ? "not_measured" : `${rate.toFixed(0)}%`,
       row.net_commission.toFixed(2),
       row.status,
@@ -216,14 +216,14 @@ export function CommissionOrderTable({ payload }: { payload: CommissionLedgerPay
             <tr>
               <th>{t.commission.headers.order}</th>
               <th>
-                {t.commission.headers.orderDate} <SimulatedLabel what={t.simLabels.demoDates} />
+                {t.commission.headers.orderDate} <SourceLabel kind="measured" />
               </th>
               <th>{t.commission.headers.billedPeriod}</th>
               <th>
                 {t.commission.headers.attribution} <SourceLabel kind="attribution_model" />
               </th>
               <th>
-                {t.commission.headers.orderTotal} <SimulatedLabel what={t.simLabels.demoTotals} />
+                {t.commission.headers.orderTotal} <SourceLabel kind="measured" />
               </th>
               <th>{t.commission.headers.rate}</th>
               <th>
@@ -236,8 +236,8 @@ export function CommissionOrderTable({ payload }: { payload: CommissionLedgerPay
           <tbody>
             {rows.map((row) => {
               const rate = orderRate(payload, row.order_id);
-              const total = COMMISSION_DEMO_COLUMNS.orderTotals[row.order_number];
-              const date = COMMISSION_DEMO_COLUMNS.orderDates[row.order_number];
+              const total = row.order_total;
+              const date = row.ordered_at?.slice(0, 10);
               return (
                 <tr key={row.order_id}>
                   <td className="intent-id">{row.order_number}</td>
@@ -245,7 +245,7 @@ export function CommissionOrderTable({ payload }: { payload: CommissionLedgerPay
                   <td>{orderBilledPeriod(payload, row.order_id) ?? "—"}</td>
                   <td className="commission-attribution">{orderAttribution(payload, row.order_id)}</td>
                   <td>
-                    {total === undefined ? (
+                    {total === null ? (
                       <span className="badge badge-not-measured">not measured</span>
                     ) : (
                       usd(total)
