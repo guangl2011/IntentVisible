@@ -1,5 +1,6 @@
 "use client";
 
+import { intentLabel } from "../../../../lib/plugin/insights";
 import type {
   AttributionPayload,
   ChannelQualityRow,
@@ -89,7 +90,7 @@ export function DemandGapTable({ rows }: { rows: DemandGapRow[] }) {
       <tbody>
         {rows.map((row) => (
           <tr key={row.intent_id}>
-            <td>{row.intent_id}</td>
+            <td>{intentLabel(row.intent_id)}</td>
             <td>
               {row.demand.basis === "not_measured" ? (
                 <span className="muted">not measured — no tier is invented</span>
@@ -198,7 +199,7 @@ export function FunnelTable({ rows }: { rows: FunnelRow[] }) {
       <tbody>
         {rows.map((row) => (
           <tr key={row.intent_id}>
-            <td>{row.intent_id}</td>
+            <td>{intentLabel(row.intent_id)}</td>
             <td>
               {row.demand.basis === "not_measured" ? (
                 <span className="badge badge-not-measured">not measured</span>
@@ -240,7 +241,7 @@ export function OpportunityTable({ rows }: { rows: OpportunityScoreRow[] }) {
       <tbody>
         {rows.map((row) => (
           <tr key={row.intent_id}>
-            <td>{row.intent_id}</td>
+            <td>{intentLabel(row.intent_id)}</td>
             <td>
               <EstimatedBadge />{" "}
               {row.score === null ? <span className="muted">withheld — not measurable for this unit</span> : row.score}

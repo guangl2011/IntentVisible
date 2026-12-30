@@ -235,14 +235,14 @@ export const ATTRIBUTION: AttributionPayload = {
       intent_id: "intent_s2000_vs_rivals",
       score: 41.5,
       basis: "estimated",
-      formula: "gap_pct × gross attributed commission (estimated)",
+      formula: "gap_pct × gross attributed sales (estimated)",
       note: null,
     },
     {
       intent_id: "intent_solar_sizing",
       score: null,
       basis: "estimated",
-      formula: "gap_pct × gross attributed commission — not computable without a measurement",
+      formula: "gap_pct × gross attributed sales — not computable without a measurement",
       note: "Unit is not measured: opportunity score is withheld (null), never guessed.",
     },
   ],
@@ -378,6 +378,8 @@ export const COMMISSION: CommissionLedgerPayload = {
     {
       order_id: "order_1001",
       order_number: "#1001",
+      ordered_at: "2026-11-19T11:25:00Z",
+      order_total: 499,
       gross_commission: 19.31,
       refund_offsets: -19.31,
       net_commission: 0,
@@ -386,6 +388,8 @@ export const COMMISSION: CommissionLedgerPayload = {
     {
       order_id: "order_1002",
       order_number: "#1002",
+      ordered_at: "2026-11-21T15:10:00Z",
+      order_total: 249,
       gross_commission: 19.32,
       refund_offsets: 0,
       net_commission: 19.32,
@@ -394,6 +398,8 @@ export const COMMISSION: CommissionLedgerPayload = {
     {
       order_id: "order_1004",
       order_number: "#1004",
+      ordered_at: "2026-11-20T20:40:00Z",
+      order_total: 899,
       gross_commission: 6.99,
       refund_offsets: 0,
       net_commission: 6.99,

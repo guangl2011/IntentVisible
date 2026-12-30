@@ -193,6 +193,8 @@ export function ProductInventoryView({
                   <span className={provenanceBadgeClass(page.provenance)}>{provenanceLabel(page.provenance, t)}</span>
                 </td>
                 <td>
+                  <details>
+                  <summary>{inv.evidenceCount(page.evidence.length)}</summary>
                   <ul className="muted">
                     {page.evidence.map((item, index) => (
                       <li key={`${item.kind}-${index}`}>
@@ -200,6 +202,7 @@ export function ProductInventoryView({
                       </li>
                     ))}
                   </ul>
+                  </details>
                 </td>
                 <td data-testid={`page-matched-intents-${page.url}`}>
                   {matched.length === 0 ? (

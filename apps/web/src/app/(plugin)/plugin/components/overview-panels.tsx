@@ -1,5 +1,6 @@
 "use client";
 
+import { intentLabel } from "../../../../lib/plugin/insights";
 import Link from "next/link";
 
 import type { MatchPayload, OverviewPayload, PluginAlert } from "../../../../lib/plugin/types";
@@ -53,8 +54,33 @@ export function alertBody(
     case "intent_pending_review":
     case "single_day_snapshot":
     case "visibility_not_measured":
-      return t.overview.alert.reasonBody[kind](alert.intent_id ?? "—");
+      return t.overview.alert.reasonBody[kind](alert.intent_id === undefined ? "—" : intentLabel(alert.intent_id));
   }
+}
+
+/** The most urgent alerts stay open; the rest fold away so the page below stays in reach. */
+const ALERTS_SHOWN = 5;
+
+function AlertCard({ alert }: { alert: PluginAlert }) {
+  const t = useT();
+  return (
+    <div className="iv-card iv-alert-card is-alert">
+      <div className="intent-head">
+        <strong>
+          <SeverityBadge severity={alert.severity} /> {t.overview.alert.reasonKind[alert.reason_kind]}
+        </strong>
+        {alert.reason_kind === "first_intent_attributed_order" ? (
+          <span className="badge badge-milestone">{t.overview.alert.milestoneBadge}</span>
+        ) : null}
+      </div>
+      <p>{alertBody(alert, t)}</p>
+      {alert.reason_kind === "intent_pending_review" ? (
+        <p className="countdown" data-testid="auto-approve-countdown">
+          {t.overview.alert.countdown(alert.intent_id === undefined ? "intent" : intentLabel(alert.intent_id))}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 /** Block 1 — Today's Alert: calm "all clear" state, explicit alert state (drop-off / rules). */
@@ -97,24 +123,19 @@ export function TodaysAlertBlock({
               </Link>
             </div>
           ) : null}
-          {alerts.map((alert) => (
-            <div key={alert.alert_id} className="iv-card iv-alert-card is-alert">
-              <div className="intent-head">
-                <strong>
-                  <SeverityBadge severity={alert.severity} /> {t.overview.alert.reasonKind[alert.reason_kind]}
-                </strong>
-                {alert.reason_kind === "first_intent_attributed_order" ? (
-                  <span className="badge badge-milestone">{t.overview.alert.milestoneBadge}</span>
-                ) : null}
-              </div>
-              <p>{alertBody(alert, t)}</p>
-              {alert.reason_kind === "intent_pending_review" ? (
-                <p className="countdown" data-testid="auto-approve-countdown">
-                  {t.overview.alert.countdown(alert.intent_id ?? "intent")}
-                </p>
-              ) : null}
-            </div>
+          {alerts.slice(0, ALERTS_SHOWN).map((alert) => (
+            <AlertCard key={alert.alert_id} alert={alert} />
           ))}
+          {alerts.length > ALERTS_SHOWN ? (
+            <details className="iv-more-alerts">
+              <summary>{t.overview.alert.more(alerts.length - ALERTS_SHOWN)}</summary>
+              <div className="alert-list">
+                {alerts.slice(ALERTS_SHOWN).map((alert) => (
+                  <AlertCard key={alert.alert_id} alert={alert} />
+                ))}
+              </div>
+            </details>
+          ) : null}
         </div>
       )}
     </section>
@@ -369,6 +390,7 @@ export function IntentPerformanceBlock({ data }: { data: PerformanceData }) {
           <p className="muted">{t.overview.performance.insightsTrackLabel}</p>
           <p className="iv-module-metric muted">{t.overview.performance.insightsEmpty}</p>
           <p className="iv-module-desc">{t.overview.performance.insightsEmptyHint}</p>
+          <Link className="btn" href="/plugin/ai-insights">{t.overview.performance.insightsOpen}</Link>
         </div>
         <div className="iv-card iv-module-card" data-testid="performance-affiliate">
           <div className="intent-head">

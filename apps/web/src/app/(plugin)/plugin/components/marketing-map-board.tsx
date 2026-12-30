@@ -1,3 +1,4 @@
+import { intentLabel } from "../../../../lib/plugin/insights";
 import { useState } from "react";
 
 import Link from "next/link";
@@ -190,8 +191,8 @@ function IntentRecords({ siteIntent, t, st }: { siteIntent: SiteIntentRunPayload
         <div key={record.intent_id} className="mm-intent-record" data-testid={`intent-matches-${record.intent_id}`}>
           {/* One record, one URL (correction spec §4 T6): every intent card
               links to the library detail page — the record's canonical URL. */}
-          <Link className="mm-intent-record-id mono" href={`/plugin/intents/${record.intent_id}`}>
-            {record.intent_id}
+          <Link className="mm-intent-record-id" href={`/plugin/intents/${record.intent_id}`}>
+            {intentLabel(record.intent_id)}
           </Link>
           {record.status === "matched" && record.matches.length > 0 ? (
             <div className="mm-matches">
@@ -204,7 +205,8 @@ function IntentRecords({ siteIntent, t, st }: { siteIntent: SiteIntentRunPayload
                   <span className="mm-match-score">
                     {st.scoreLabel} {match.score.toFixed(2)}
                   </span>
-                  <div className="mm-match-rationale">
+                  <details className="mm-match-rationale">
+                    <summary>{st.whyMatched}</summary>
                     <div>
                       <strong>{st.productAlignment}</strong> {match.rationale.product_alignment}
                     </div>
@@ -219,7 +221,7 @@ function IntentRecords({ siteIntent, t, st }: { siteIntent: SiteIntentRunPayload
                         {item.kind}: {item.detail}
                       </div>
                     ))}
-                  </div>
+                  </details>
                 </div>
               ))}
             </div>

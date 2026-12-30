@@ -101,7 +101,7 @@ export function buildCover(input: SiteAuditInput): SiteAuditCoverSection {
     // No internal target-market source exists in this surface.
     market: null,
     round_label:
-      run === null ? null : run.version === 1 ? "首次监控" : `第 ${run.version} 轮监控`,
+      run === null ? null : run.version === 1 ? "First run" : `Run ${run.version}`,
     run_version: run?.version ?? null,
     window_start: run?.windowStart ?? null,
     window_end: run?.windowEnd ?? null,
@@ -203,7 +203,7 @@ function buildScope(input: SiteAuditInput): SiteAuditScopeSection {
     topic_count: topicCount,
     engines,
     note: hasSource
-      ? "优化单元数无数据源（Marketing Map 已于 PR #68 移除 Optimization Unit 列）— 优化单元数明确标注为 no_data，不填 0。"
+      ? "The Marketing Map no longer counts optimization units, so this figure is marked no data rather than 0."
       : null,
   };
 }
@@ -214,7 +214,7 @@ function buildMarketContext(): SiteAuditMarketContextSection {
     status: "no_data",
     provenance: "no_data",
     reason:
-      "市场信号（宏观体量、品类增长率、准入壁垒）无内部数据源 — 本节始终为 no_data，不引用外部数据造数。",
+      "Market size, category growth and entry barriers have no internal source, so this section is always no data.",
   };
 }
 
@@ -414,9 +414,9 @@ function buildPriorities(input: SiteAuditInput): SiteAuditPrioritiesSection {
       status: "no_data",
       provenance: "no_data",
       factors: {
-        demand: { provenance: "no_data", note: "无内部搜索热度数据源 — A 因素不可用。" },
-        business_fit: { provenance: "no_data", note: "无 Marketing Map。" },
-        visibility_gap: { provenance: "no_data", note: "监控未运行。" },
+        demand: { provenance: "no_data", note: "No internal search-demand source, so factor A is unavailable." },
+        business_fit: { provenance: "no_data", note: "No Marketing Map yet." },
+        visibility_gap: { provenance: "no_data", note: "Monitoring has not run." },
       },
       weighted_visibility_total: null,
       topics: [],
@@ -443,11 +443,11 @@ function buildPriorities(input: SiteAuditInput): SiteAuditPrioritiesSection {
       visibility_gap_pct: gap,
       evidence: {
         demand: null,
-        business_fit: mapped ? `Marketing Map 意图 ${topic.intent_id}（generated_from_kb）` : null,
+        business_fit: mapped ? `Marketing Map intent ${topic.intent_id} (generated_from_kb)` : null,
         visibility_gap:
           gap === null || visibility === null
             ? null
-            : `话题可见性 ${visibility.toFixed(1)}%，差距 ${gap.toFixed(1)}%（${topicSamples.length} 个实测样本）`,
+            : `Topic visibility ${visibility.toFixed(1)}%, gap ${gap.toFixed(1)}% (${topicSamples.length} measured samples)`,
       },
       sample_prompt_ids: [...topicPrompts],
     };
@@ -456,12 +456,12 @@ function buildPriorities(input: SiteAuditInput): SiteAuditPrioritiesSection {
     status: "ok",
     provenance: "measured",
     factors: {
-      demand: { provenance: "no_data", note: "无内部搜索热度数据源 — 评级仅使用 B（业务契合度）与 C（可见性差距），A 因素显式标注 no_data。" },
+      demand: { provenance: "no_data", note: "No internal search-demand source: grades use B (business fit) and C (visibility gap) only, and A is marked no data." },
       business_fit: {
         provenance: graph === null ? "no_data" : "generated_from_kb",
-        note: graph === null ? "无 Marketing Map — B 因素不可用。" : "B 因素来自 Marketing Map 意图映射（generated_from_kb）。",
+        note: graph === null ? "No Marketing Map, so factor B is unavailable." : "Factor B comes from the Marketing Map intent mapping (generated_from_kb).",
       },
-      visibility_gap: { provenance: "measured", note: "C 因素为实测话题可见性差距（1 − 话题内品牌提及率）。" },
+      visibility_gap: { provenance: "measured", note: "Factor C is the measured topic visibility gap (1 − brand mention rate within the topic)." },
     },
     weighted_visibility_total: null,
     topics,
@@ -488,14 +488,14 @@ export function buildActionCards(input: SiteAuditInput): SiteAuditActionCard[] {
   if (gap !== null && gap > 0) {
     campaigns.push({
       code: "P0",
-      name: `缩小与领先者的 ${gap.toFixed(1)} pp 可见性差距`,
+      name: `Close the ${gap.toFixed(1)} pp visibility gap to the leader`,
       actions: [
-        `围绕对标竞品（${competitors.slice(0, 3).join("、")}）建设 head-to-head 对比内容`,
-        "为对比页面补充结构化规格表，便于引擎直接引用",
+        `Publish head-to-head comparisons with ${competitors.slice(0, 3).join(", ")}`,
+        "Add structured spec tables to the comparison pages so engines can cite them",
       ],
       evidence: [
-        `§01 距首位差距 ${gap.toFixed(1)} pp（${samples.length} 个实测样本）`,
-        `§06 分层：${competitors.join("、")}`,
+        `§01: ${gap.toFixed(1)} pp behind the leader (${samples.length} measured samples)`,
+        `§06 tiers: ${competitors.join(", ")}`,
       ],
       impact: "high",
       cost: "medium",
@@ -504,11 +504,11 @@ export function buildActionCards(input: SiteAuditInput): SiteAuditActionCard[] {
   if (voidPct >= 25) {
     campaigns.push({
       code: "P1",
-      name: `进攻 ${voidPct.toFixed(1)}% 的机会真空`,
+      name: `Claim the ${voidPct.toFixed(1)}% of answers that recommend no brand`,
       actions: [
-        "针对无品牌被推荐的问题，发布直接回答话题的内容，让引擎将本品牌设为默认推荐",
+        "Publish content that directly answers the questions where no brand is recommended",
       ],
-      evidence: [`§01/§06：${voidPct.toFixed(1)}% 的实测答案未推荐任何受监控品牌（机会真空）`],
+      evidence: [`§01/§06: ${voidPct.toFixed(1)}% of measured answers recommend no monitored brand`],
       impact: "medium",
       cost: "medium",
     });
@@ -516,12 +516,12 @@ export function buildActionCards(input: SiteAuditInput): SiteAuditActionCard[] {
   if (brandCited < 0.5) {
     campaigns.push({
       code: "P2",
-      name: "提升品牌域名的引用占比",
+      name: "Raise the share of answers that cite your domain",
       actions: [
-        "争取引擎已引用的第三方评测/榜单站点覆盖",
-        "保持品牌自有规格页可爬取并结构化",
+        "Win coverage on the review and ranking sites engines already cite",
+        "Keep your own spec pages crawlable and structured",
       ],
-      evidence: [`§09：品牌域名被引用的实测样本占比 ${(brandCited * 100).toFixed(1)}%（< 50% 阈值）`],
+      evidence: [`§09: ${(brandCited * 100).toFixed(1)}% of measured samples cite your domain (threshold 50%)`],
       impact: "medium",
       cost: "low",
     });
@@ -529,9 +529,9 @@ export function buildActionCards(input: SiteAuditInput): SiteAuditActionCard[] {
   if (campaigns.length === 0) {
     campaigns.push({
       code: "P2",
-      name: "保持基线并持续监测",
-      actions: ["各项实测信号均处于健康区间 — 维持每周监测节奏，关注情感与引用漂移。"],
-      evidence: [`§01 可见性 ${visibilityPct(samples, brand)?.toFixed(1)}%；§09 引用分布稳定；无紧急差距信号`],
+      name: "Hold the baseline and keep monitoring",
+      actions: ["All measured signals are healthy. Keep the weekly run and watch sentiment and citation drift."],
+      evidence: [`§01: visibility ${visibilityPct(samples, brand)?.toFixed(1)}%; §09: citations stable; no urgent gap`],
       impact: "low",
       cost: "low",
     });

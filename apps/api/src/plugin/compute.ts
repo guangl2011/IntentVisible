@@ -168,6 +168,10 @@ export interface CommissionEntryView {
 export interface PerOrderReconciliation {
   order_id: string;
   order_number: string;
+  /** From the order ledger — null when the order row itself is missing. */
+  ordered_at: string | null;
+  /** The billing basis before refunds. */
+  order_total: number | null;
   gross_commission: number;
   /** Negative — refund offsets are credits back, never destructive edits. */
   refund_offsets: number;
@@ -515,7 +519,7 @@ export function buildAttribution(input: {
         intent_id: unit.intentId,
         score: null,
         basis: "estimated",
-        formula: "gap_pct × gross attributed commission — not computable without a measurement",
+        formula: "gap_pct × gross attributed sales — not computable without a measurement",
         note: "Unit is not measured: opportunity score is withheld (null), never guessed.",
       });
     } else {
@@ -549,7 +553,7 @@ export function buildAttribution(input: {
         intent_id: unit.intentId,
         score: round2((gapPct / 100) * grossCommission),
         basis: "estimated",
-        formula: "gap_pct × gross attributed commission (estimated)",
+        formula: "gap_pct × gross attributed sales (estimated)",
         note: null,
       });
     }
@@ -613,6 +617,8 @@ export function buildCommissionLedger(input: {
     return {
       order_id: orderId,
       order_number: ordersById.get(orderId)?.orderNumber ?? orderId,
+      ordered_at: ordersById.get(orderId)?.orderedAt ?? null,
+      order_total: ordersById.get(orderId)?.netSales ?? null,
       gross_commission: round2(gross),
       refund_offsets: round2(refunds),
       net_commission: round2(gross + refunds),

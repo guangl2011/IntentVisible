@@ -21,6 +21,7 @@ import {
   healthSubScores,
   intentDropOffWarning,
 } from "./components/overview-panels";
+import { DemoBanner } from "./components/demo-banner";
 import { BlindSpotFooter } from "./components/red-lines";
 import { useT } from "../../../lib/plugin/i18n/locale";
 import { usePluginPage } from "./use-plugin-page";
@@ -97,6 +98,7 @@ export default function PluginOverviewPage() {
     <>
       <h1>{t.overview.title}</h1>
       <p className="muted">{t.overview.subtitle}</p>
+      {overview.result?.ok ? <DemoBanner dataSource={overview.result.data.dataSource} /> : null}
       {dataMode !== undefined ? <DataModeChip dataMode={dataMode} /> : null}
 
       {/* Block 1 — Today's Alert (calm / alert states, rule-triggered). */}

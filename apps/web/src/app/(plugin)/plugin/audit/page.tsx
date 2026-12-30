@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import { BlindSpotFooter } from "../components/red-lines";
-import { IconAudit, IconCard } from "../components/icons";
+import { IconAlert, IconAudit, IconCard, IconTraffic } from "../components/icons";
 
 /**
  * Intent Audit hub (design v1.5 §2.4): the card grid into the module's
@@ -27,6 +27,18 @@ export default function IntentAuditPage() {
       icon: <IconCard />,
       title: t.audit.hub.cards.billing.title,
       desc: t.audit.hub.cards.billing.desc,
+    },
+    {
+      href: "/plugin/ad-optimization",
+      icon: <IconTraffic />,
+      title: t.subNav.adOptimization,
+      desc: t.audit.hub.cards.adOptimization,
+    },
+    {
+      href: "/plugin/ai-insights",
+      icon: <IconAlert />,
+      title: t.subNav.aiInsights,
+      desc: t.audit.hub.cards.aiInsights,
     },
   ];
 

@@ -134,7 +134,7 @@ describe("buildSiteAuditReport — § mappings over a measured run", () => {
     expect(cover.brand).toBe(BRAND);
     // No internal target-market source — never a fabricated market label.
     expect(cover.market).toBeNull();
-    expect(cover.round_label).toBe("首次监控");
+    expect(cover.round_label).toBe("First run");
     expect(cover.engines).toEqual(["chatgpt_search", "perplexity"]);
     expect(cover.prompt_count).toBe(4);
     expect(cover.sample_replies).toBe("4 × 2");
@@ -167,7 +167,7 @@ describe("buildSiteAuditReport — § mappings over a measured run", () => {
     expect(scope.tracked_prompt_count).toBe(4);
     expect(scope.platform_count).toBe(2);
     expect(scope.topic_count).toBe(2);
-    expect(scope.note).toContain("no_data");
+    expect(scope.note).toContain("no data");
   });
 
   it("§03 market context: always explicit no_data — no internal source", () => {

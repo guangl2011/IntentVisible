@@ -1,5 +1,6 @@
 "use client";
 
+import { intentLabel } from "../../../../lib/plugin/insights";
 import { useT } from "../../../../lib/plugin/i18n/locale";
 import type { Dictionary } from "../../../../lib/plugin/i18n/dictionary";
 import type {
@@ -143,7 +144,7 @@ function ExecutiveSection({ report }: { report: SiteAuditReport }) {
           <Stat label={t.siteAudit.executive.competitorsLabel} value={s.competitor_count === null ? "—" : String(s.competitor_count)} />
           <Stat
             label={t.siteAudit.executive.gapLabel}
-            value={s.leader_gap_pp === null ? "—" : `−${s.leader_gap_pp.toFixed(1)} pp`}
+            value={s.leader_gap_pp === null ? "—" : s.leader_gap_pp <= 0 ? t.siteAudit.executive.leading : `−${s.leader_gap_pp.toFixed(1)} pp`}
           />
           <Stat
             label={t.siteAudit.executive.sentimentLabel}
@@ -260,7 +261,7 @@ function TopicsSection({ report }: { report: SiteAuditReport }) {
       <ul className="iv-sa-topics">
         {s.topics.map((topic) => (
           <li key={topic.intent_id}>
-            <strong>{topic.topic}</strong>
+            <strong>{intentLabel(topic.topic)}</strong>
             <ul>
               {topic.representative_prompts.map((prompt) => (
                 <li key={prompt} className="iv-sa-prompt">
@@ -488,7 +489,7 @@ function PrioritiesSection({ report }: { report: SiteAuditReport }) {
         <tbody>
           {s.topics.map((topic) => (
             <tr key={topic.intent_id}>
-              <td>{topic.topic}</td>
+              <td>{intentLabel(topic.topic)}</td>
               <td>{fmtPct(topic.topic_visibility_pct)}</td>
               <td>{fmtPct(topic.visibility_gap_pct)}</td>
               <td>
