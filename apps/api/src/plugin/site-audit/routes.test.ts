@@ -195,7 +195,7 @@ describe("site-audit routes", () => {
     ]);
     expect(sections.cover.prompt_count).toBe(10);
     expect(sections.cover.sample_replies).toBe("10 × 5");
-    expect(sections.cover.round_label).toBe("首次监控");
+    expect(sections.cover.round_label).toBe("First run");
 
     // §01 executive: brand 20%, EcoFlow 40% leads, gap 20 pp, rank 2.
     expect(sections.executive.status).toBe("ok");
